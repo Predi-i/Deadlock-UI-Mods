@@ -14,8 +14,8 @@
  *   - a `const` assigned during setup
  *   - a name that used to be function-scoped and is now trapped in a block
  *
- * This does NOT render anything and calls no game logic: it proves each script EVALUATES and
- * publishes its entry points. Layout, animation, drag and input remain in-game-only.
+ * This does not render anything. It checks script loading, entry points and the
+ * Escape watcher's lifetime. Layout, animation, drag and input need a client.
  *
  * The load ORDER is the real one from base_hud.xml: rules -> net/sound -> games -> controllers
  * -> ui. A script that reads `MG.Rules.x` or `MG.Widgets.y` at evaluation time therefore fails
@@ -41,14 +41,18 @@ function makePanel(type, parent, id) {
         actuallayoutwidth: 0, actuallayoutheight: 0, visible: true, checked: false, text: "",
         contentwidth: 0, contentheight: 0, scrolloffset_y: 0, enabled: true,
         IsValid: () => true,
-        AddClass() {}, RemoveClass() {}, ToggleClass() {}, BHasClass: () => false, SetHasClass() {},
-        SetImage() {}, SetScaling() {}, SetPanelEvent() {}, ClearPanelEvent() {},
+        classes: new Set(), events: {},
+        AddClass(name) { this.classes.add(name); }, RemoveClass(name) { this.classes.delete(name); },
+        ToggleClass() {}, BHasClass(name) { return this.classes.has(name); }, SetHasClass() {},
+        SetImage() {}, SetScaling() {}, SetPanelEvent(name, fn) { this.events[name] = fn; }, ClearPanelEvent() {},
         SetAttributeString() {}, GetAttributeString: (_k, d) => d,
         SetAttributeInt() {}, GetAttributeInt: (_k, d) => d,
         SetDialogVariable() {}, SetDialogVariableInt() {},
-        SetFocus() {}, SetReadyForDisplay() {}, SetDraggable() {},
-        DeleteAsync() {}, RemoveAndDeleteChildren() {},
-        FindChildTraverse: () => null, FindChild: () => null, FindChildInLayoutFile: () => null,
+        SetFocus() {}, SetReadyForDisplay() {}, SetDraggable() {}, AddOption() {},
+        DeleteAsync() {}, RemoveAndDeleteChildren() { this.children.length = 0; },
+        FindChildTraverse: () => null,
+        FindChild(id) { return this.children.find(child => child.id === id) || null; },
+        FindChildInLayoutFile: () => null, GetParent() { return this.parent; },
         Children() { return this.children; },
         GetChildCount() { return this.children.length; },
         GetChild(i) { return this.children[i] || null; },
@@ -103,6 +107,14 @@ const ORDER = [
 console.log("\n=== every shipped script must EVALUATE without throwing ===\n");
 
 const $ = makeFake$();
+const pending = new Map();
+let nextJob = 0;
+$.Schedule = (delay, callback) => {
+    const handle = ++nextJob;
+    pending.set(handle, { delay, callback });
+    return handle;
+};
+$.CancelScheduled = handle => pending.delete(handle);
 let loaded = 0;
 for (const rel of ORDER) {
     const abs = path.join(SCRIPTS, rel);
@@ -122,6 +134,58 @@ for (const rel of ORDER) {
 console.log("\n=== each script must PUBLISH its entry points ===\n");
 
 const MG = $.MG || {};
+
+console.log("\n=== Escape watcher lifetime ===\n");
+const context = $.GetContextPanel();
+const nativeMenu = makePanel("Panel", context, "EscapeMenu");
+const background = makePanel("Panel", nativeMenu, "EscapeBackground");
+background.SetAttributeString = (_key, value) => { background.hittest = value === "true"; };
+const anchor = makePanel("Panel", nativeMenu, "SubOptions");
+$.ModHudLookup = { find: id => [nativeMenu, background, anchor].find(panel => panel.id === id) };
+MG.Net.loadImage = () => {};
+const jobsNamed = name => [...pending].filter(([, job]) => job.callback.name === name);
+const runJob = name => {
+    const [handle, job] = jobsNamed(name)[0];
+    pending.delete(handle);
+    job.callback();
+};
+const byClass = (panel, name) => panel.BHasClass(name) ? panel :
+    panel.Children().map(child => byClass(child, name)).find(Boolean);
+ok(jobsNamed("watchEscape").length === 0, "no Escape polling before an overlay opens");
+runJob("startInjectionLoop");
+const open = anchor.FindChild("MG_EscapeButton").events.onactivate;
+nativeMenu.AddClass("ShowEscapeMenu");
+open();
+open();
+const overlay = context.FindChild("MG_Overlay");
+ok(overlay.style.visibility === "visible" && !background.hittest, "open overlay owns backdrop input");
+ok(jobsNamed("watchEscape").length === 1 && jobsNamed("watchEscape")[0][1].delay === 0.3,
+    "open and repeated open retain one 300ms watcher");
+runJob("watchEscape");
+ok(overlay.style.visibility === "visible" && jobsNamed("watchEscape").length === 1,
+    "watcher re-arms while the menu stays open");
+nativeMenu.RemoveClass("ShowEscapeMenu");
+runJob("watchEscape");
+ok(overlay.style.visibility === "collapse" && background.hittest && jobsNamed("watchEscape").length === 0,
+    "native menu close hides the overlay, restores input, and ends the watcher");
+nativeMenu.AddClass("ShowEscapeMenu");
+open();
+const retiredWatch = jobsNamed("watchEscape")[0][1].callback;
+byClass(overlay, "mg-close").events.onactivate();
+ok(overlay.style.visibility === "collapse" && background.hittest && jobsNamed("watchEscape").length === 0,
+    "close button cancels the pending watcher after reopening");
+open();
+const currentWatch = jobsNamed("watchEscape")[0][0];
+retiredWatch();
+ok(overlay.style.visibility === "visible" && !background.hittest &&
+    jobsNamed("watchEscape").length === 1 && jobsNamed("watchEscape")[0][0] === currentWatch,
+    "a cancelled callback cannot retire or duplicate a reopened overlay's watcher");
+byClass(overlay, "mg-close").events.onactivate();
+open();
+overlay.IsValid = () => false;
+runJob("watchEscape");
+ok(background.hittest && jobsNamed("watchEscape").length === 0,
+    "an invalidated overlay restores native input and retires its watcher");
 
 // Pure engines the client predictor and the worker share.
 for (const key of ["ttt", "checkers", "chess", "connectfour", "durak", "poker"]) {

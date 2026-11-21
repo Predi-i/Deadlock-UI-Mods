@@ -204,8 +204,9 @@ bugs and their fixes:
   `$.GetContextPanel()` (our HUD context), NOT under the escape menu. See `buildOverlay()`.
 
 - **The overlay is separate from the Esc menu**, which means:
-  - Closing the Esc menu does NOT auto-destroy our overlay. We **poll** the menu's open
-    state (`watchEscape()` every 0.3s) and tear the overlay down when the menu is gone.
+  - Closing the Esc menu does NOT auto-destroy our overlay. While the overlay is open,
+    `watchEscape()` polls the menu's open state every 0.3s and closes the overlay when the
+    menu is gone. Closing the overlay cancels the pending poll.
     (Bug #3 from the maintainer: "the panel doesn't close when the esc-menu closes".)
   - The menu's `#EscapeBackground` is a full-screen click-catcher whose `onactivate` calls
     `CitadelResumePlaying()`. A misclick over the game area used to close the whole menu.

@@ -43,7 +43,7 @@
     // dev tools) instead of on its own line below - shorter panel, and the message sits level
     // with Test Connection / Check Updates. Other views keep the centred bottom statusLabel.
     let footerStatus = null;
-    let overlayShown = false;     // our modal is up (independent of the menu's own state)
+    let escapeWatch = null;
     let view = "menu";
     let selectedGameId = 1;
     let activeGame = null;        // { destroy }
@@ -601,7 +601,7 @@
         // way by construction rather than by luck.
         detailPanel = null;
         cardEls = [];
-        if (modalBody) modalBody.RemoveAndDeleteChildren();
+        if (modalBody && modalBody.IsValid()) modalBody.RemoveAndDeleteChildren();
         // Re-measure on the NEXT frame, once the incoming view has been built and laid out. This is
         // NOT the old per-view re-fit that caused the button jitter: that one forced the scale back
         // to 100% for a frame to take a clean reading. This only reads a height and divides the
@@ -2036,8 +2036,8 @@
     function showOverlay() {
         buildOverlay();
         overlay.style.visibility = "visible";
-        overlayShown = true;
         setEscapeBackgroundActive(false); // stop the menu's backdrop from closing on a misclick
+        if (escapeWatch === null) scheduleEscapeWatch();
         renderMenu();
         // One automatic request per loaded HUD session, on the first explicit DL Arcade open.
         // Later opens do not touch GitHub; the footer action remains available for a manual retry.
@@ -2048,10 +2048,12 @@
     }
 
     function hideOverlay() {
+        const pendingWatch = escapeWatch;
+        escapeWatch = null;
+        if (pendingWatch !== null) $.CancelScheduled(pendingWatch.handle);
         cleanupCurrentView(true);
         clearBody();
-        if (overlay) overlay.style.visibility = "collapse";
-        overlayShown = false;
+        if (overlay && overlay.IsValid()) overlay.style.visibility = "collapse";
         setEscapeBackgroundActive(true);  // restore normal click-to-resume behavior
         view = "menu";
     }
@@ -2060,12 +2062,19 @@
     // Nothing notifies us, and our overlay - now a child of #EscapeMenu - would
     // otherwise linger (hittest-active, only faded by opacity) over the game. Poll the
     // menu's open state and tear our modal down the moment the menu is gone.
-    function watchEscape() {
-        if (overlayShown && !isEscapeOpen()) {
-            log("escape menu closed - hiding overlay");
-            hideOverlay();
-        }
-        $.Schedule(0.3, watchEscape);
+    function scheduleEscapeWatch() {
+        const watch = {
+            handle: $.Schedule(0.3, function watchEscape() {
+                if (escapeWatch !== watch) return;
+                escapeWatch = null;
+                if (!overlay || !overlay.IsValid() || !isEscapeOpen()) {
+                    hideOverlay();
+                    return;
+                }
+                scheduleEscapeWatch();
+            })
+        };
+        escapeWatch = watch;
     }
 
     function kickToMenu(reason) {
@@ -2083,6 +2092,5 @@
 
     // boot
     $.Schedule(1.0, startInjectionLoop);
-    $.Schedule(1.0, watchEscape);
     log("loaded");
 })();
