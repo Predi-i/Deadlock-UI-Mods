@@ -16,6 +16,7 @@ class Panel {
     BHasClass(name) { return this.classes.has(name); }
     AddClass(name) { this.classes.add(name); }
     RemoveClass(name) { this.classes.delete(name); }
+    FindChild(id) { return this.children.find(child => child.alive && child.id === id) || null; }
     SetAttributeString() {}
     DeleteAsync() { this.alive = false; }
     FindChildTraverse(id) {
@@ -131,6 +132,35 @@ function runtime(context, extra = {}) {
     assert.equal(failures.length, 1, 'a repeated native exception must report its phase without log spam');
     assert.match(failures[0], /read native cooldown class and radial clip/);
     context.alive = false; r.advance(); assert.equal(r.jobs.size, 0);
+}
+// The clock value is sampled throughout the match, even when the text is stable.
+{
+    const context = new Panel('BaseHud');
+    const hud = new Panel('Hud');
+    let clock = new Panel('GameTime'); clock.text = '4:49';
+    const r = runtime(context, { ModHudLookup: { find: id => id === 'Hud' ? hud : clock } });
+    r.run('Bridge-Buff-Reminder/panorama/scripts/buff_reminder.js');
+    r.advance();
+    assert.equal(r.events.length, 0);
+    clock.text = '4:50';
+    for (let i = 0; i < 10; i++) r.advance();
+    assert.deepEqual(r.events, [['PlaySoundEffect', 'BuffReminder.Alarm']]);
+    clock.text = '-0:01';
+    r.advance();
+    clock.alive = false;
+    clock = new Panel('GameTime');
+    r.advance();
+    clock.text = '1:04:50';
+    r.advance();
+    assert.equal(r.events.length, 2, 'a replacement clock preserves valid hour-format alerts');
+    hud.AddClass('connectedToHideout');
+    r.advance();
+    hud.RemoveClass('connectedToHideout');
+    r.advance();
+    assert.equal(r.events.length, 3, 'a mode transition resets the alert latch even with identical clock text');
+    context.alive = false;
+    r.advance();
+    assert.equal(r.jobs.size, 0);
 }
 // The MVP include must not start a second poller or reset match completion.
 {

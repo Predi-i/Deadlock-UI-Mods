@@ -17,6 +17,8 @@
         clockPanel: null,
         lastAlertTime: -1
     };
+    let lastClockText;
+    let lastClockSeconds = null;
 
     function isValidPanel(panel) {
         return !!(panel && panel.IsValid && panel.IsValid());
@@ -63,11 +65,18 @@
 
         var text = State.clockPanel.text;
         if (!text) return null;
+        if (text !== lastClockText) {
+            lastClockSeconds = parseClock(text);
+            lastClockText = text;
+        }
+        return lastClockSeconds;
+    }
 
-        var parts = text.split(':');
-        var isNegative = text.charAt(0) === '-';
+    function parseClock(text) {
+        const parts = text.split(':');
+        const isNegative = text.charAt(0) === '-';
 
-        var hours = 0, mins = 0, secs = 0;
+        let hours = 0, mins, secs;
 
         if (parts.length === 3) {
             hours = Math.abs(parseInt(parts[0], 10));
@@ -82,7 +91,7 @@
 
         if (isNaN(hours) || isNaN(mins) || isNaN(secs)) return null;
 
-        var totalSeconds = (hours * 3600) + (mins * 60) + secs;
+        const totalSeconds = (hours * 3600) + (mins * 60) + secs;
         return isNegative ? -totalSeconds : totalSeconds;
     }
 

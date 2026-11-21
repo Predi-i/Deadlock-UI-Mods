@@ -38,12 +38,13 @@
         if (!valid(carousel)) carousel = page.FindChildTraverse('ScreensCarousel');
         return carousel;
     };
-    const screens = () => valid(getCarousel()) ? getCarousel().Children() : [];
+    const screens = () => {
+        const current = getCarousel();
+        return valid(current) ? current.Children() : [];
+    };
     const selected = () => ['MVP', 'Team1', 'Team2', 'Scoreboard', 'Graphs']
         .find(name => has(page, 'SelectedScreen_' + name)) || '';
     const shown = () => valid(page) && has(page, 'PageVisible');
-    const buttons = () => screens().flatMap(screen => screen.Children()
-        .filter(panel => has(panel, 'AutoCommendStyle')));
     const buttonScreen = button => button.id.replace('AutoCommend', '');
     function setVisible(panel, visible) {
         if (!valid(panel)) return;
@@ -57,13 +58,15 @@
         clicks.clear();
         busy = false;
     }
-    function sync() {
-        const current = selected();
+    function sync(currentScreens = screens(), current = selected()) {
         const complete = has(page, 'AutoCommendCompleted');
-        for (const button of buttons()) {
-            const name = buttonScreen(button);
-            setVisible(button, !busy && !complete && has(page, 'CanCommendPlayers') &&
-                (fresh ? current === 'MVP' && name === 'MVP' : current === name));
+        const canCommend = !busy && !complete && has(page, 'CanCommendPlayers');
+        for (const screen of currentScreens) {
+            for (const button of screen.Children()) {
+                if (!has(button, 'AutoCommendStyle')) continue;
+                const name = buttonScreen(button);
+                setVisible(button, canCommend && (fresh ? current === 'MVP' && name === 'MVP' : current === name));
+            }
         }
         // The native requeue button remains controlled only within this page.
         if (!valid(playAgain)) playAgain = page.FindChildTraverse('PlayAgainButton');
@@ -71,21 +74,28 @@
     }
     function tick() {
         if (stopped || !valid(page)) return;
-        if (shown()) {
-            const label = screens().map(screen => child(screen, 'MatchID')).find(valid);
-            const nextId = label ? label.text : '';
+        const visible = shown();
+        if (visible) {
+            const currentScreens = screens();
+            const current = selected();
+            let label = null;
+            for (const screen of currentScreens) {
+                label = screen.FindChild('MatchID');
+                if (valid(label)) break;
+            }
+            const nextId = valid(label) ? label.text : '';
             if (nextId && nextId !== matchId) {
                 cancelClicks();
                 matchId = nextId;
-                fresh = selected() === 'MVP';
+                fresh = current === 'MVP';
                 page.__autoCommendMatchId = matchId;
                 page.__autoCommendFresh = fresh;
                 page.RemoveClass('AutoCommendCompleted');
             }
-            sync();
+            sync(currentScreens, current);
         } else if (busy) cancelClicks();
         // Hidden pages do one validity/class check, no descendant searches.
-        job = $.Schedule(shown() ? 0.25 : 1, tick);
+        job = $.Schedule(visible ? 0.25 : 1, tick);
     }
     function commend() {
         if (stopped || busy || !shown() || !has(page, 'CanCommendPlayers')) return;
