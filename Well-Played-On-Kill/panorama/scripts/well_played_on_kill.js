@@ -91,14 +91,10 @@
         }
     }
 
-    function findChild(root, id) {
-        if (!isValid(root) || typeof root.FindChildTraverse !== 'function') return null;
-        try {
-            const found = $.ModHudLookup.find(id);
-            return isValid(found) ? found : null;
-        } catch (e) {
-            return null;
-        }
+    function directChild(parent, id) {
+        if (!isValid(parent)) return null;
+        const child = parent.FindChild(id);
+        return isValid(child) ? child : null;
     }
 
     function getRoot() {
@@ -143,11 +139,11 @@
     // ---------------------------------------------------------------- chat sending
 
     function resolveChatPanels() {
-        if (isValid(State.chatInput) && isValid(State.chatTargetLabel)) return true;
-
-        const root = getRoot();
-        State.chatInput = findChild(root, IDS.chatInput);
-        State.chatTargetLabel = findChild(root, IDS.chatTargetLabel);
+        const parent = CTX.GetParent();
+        const core = hasClass(parent, "HudCore") ? parent : null;
+        const controls = directChild(directChild(core, "Chat"), "ChatControls");
+        State.chatInput = directChild(controls, IDS.chatInput);
+        State.chatTargetLabel = directChild(controls, IDS.chatTargetLabel);
         return !!(State.chatInput && State.chatTargetLabel);
     }
 
@@ -288,8 +284,9 @@
     // ---------------------------------------------------------------- kill detection
 
     function resolveInfo() {
-        if (isValid(State.info)) return State.info;
-        State.info = findChild(CTX, IDS.info) || findChild(getRoot(), IDS.info);
+        if (!isValid(State.info) || State.info.GetParent() !== CTX) {
+            State.info = directChild(CTX, IDS.info);
+        }
         return State.info;
     }
 

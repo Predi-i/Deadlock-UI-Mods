@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
+const { parseLayoutScriptSource } = require('../panorama/layout_scripts.cjs');
 const root = path.resolve(__dirname, '../..');
 class Panel {
     constructor(id = '', classes = [], type = 'Panel') {
@@ -11,7 +12,14 @@ class Panel {
     }
     add(panel) { panel.parent = this; this.children.push(panel); return panel; }
     Children() { return this.children.filter(p => p.alive); }
+    GetChildCount() { return this.Children().length; }
+    GetChild(index) { return this.Children()[index] || null; }
     GetParent() { return this.parent || null; }
+    SetParent(parent) {
+        if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+        if (parent) parent.add(this);
+        else this.parent = null;
+    }
     IsValid() { return this.alive; }
     BHasClass(name) { return this.classes.has(name); }
     AddClass(name) { this.classes.add(name); }
@@ -43,28 +51,38 @@ function runtime(context, extra = {}) {
     };
     const sandbox = vm.createContext({$, console});
     const run = file => vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), sandbox);
+    const runLayout = relative => {
+        const layout = path.join(root, relative);
+        const modRoot = path.join(root, relative.split('/')[0]);
+        const includes = parseLayoutScriptSource(fs.readFileSync(layout, 'utf8'), layout,
+            { root: modRoot, requireScripts: true });
+        assert.deepEqual(includes.missing, []);
+        for (const { absPath } of includes.scripts) run(path.relative(root, absPath));
+    };
     const advance = () => { const [id, job] = jobs.entries().next().value; jobs.delete(id); job.fn(); return job.delay; };
-    return {$, jobs, events, sandbox, run, advance};
+    return {$, jobs, events, sandbox, run, runLayout, advance};
 }
 // Parry starts halfway through a native cooldown; it must not invent a new one.
 {
-    const context = new Panel('element_gun');
+    const core = new Panel('', ['HudCore']);
+    const gameplay = core.add(new Panel('gameplay_hud')).add(new Panel('gameplay_hud_alive'));
+    const context = gameplay.add(new Panel('crosshair')).add(new Panel('element_gun'));
     const gun = context.add(new Panel('gun_data'));
     const holder = gun.add(new Panel('parry_unavailable'));
     const image = holder.add(new Panel('ParryImage'));
     const border = holder.add(new Panel('ParryCooldownBorder'));
-    const inventory = new Panel('StatsAndModsContainer');
-    const buffs = new Panel('BuffModifiers');
+    const inventory = core.add(new Panel('StatsAndModsContainer'));
+    const buffs = gameplay.add(new Panel('status_bars')).add(new Panel('hud_modifiers')).add(new Panel('BuffModifiers'));
     let inventoryReads = 0;
     const findItems = inventory.FindChildrenWithClassTraverse.bind(inventory);
     inventory.FindChildrenWithClassTraverse = name => { inventoryReads++; return findItems(name); };
-    const r = runtime(context, {ModHudLookup: {find: id => ({gun_data: gun, StatsAndModsContainer: inventory, BuffModifiers: buffs})[id]}});
+    const r = runtime(context);
     let now = 0; r.sandbox.Date = {now: () => now};
     context.AddClass('parry_on_cooldown'); border.style.clip = 'radial(50% 50%, 0deg, -180deg)';
     // Included scripts execute before the layout is ready. Startup must defer
     // the first validity check instead of silently exiting forever.
     context.alive = false;
-    r.run('Parry-Cooldown/panorama/scripts/parry_cooldooown.js');
+    r.runLayout('Parry-Cooldown/panorama/layout/ability_hud_elements/element_gun.xml');
     assert.equal(r.jobs.size, 1);
     assert.equal(holder.FindChildTraverse('CustomParryTimerText'), null);
     context.alive = true; r.advance();
@@ -136,10 +154,13 @@ function runtime(context, extra = {}) {
 // The clock value is sampled throughout the match, even when the text is stable.
 {
     const context = new Panel('BaseHud');
-    const hud = new Panel('Hud');
-    let clock = new Panel('GameTime'); clock.text = '4:49';
-    const r = runtime(context, { ModHudLookup: { find: id => id === 'Hud' ? hud : clock } });
-    r.run('Bridge-Buff-Reminder/panorama/scripts/buff_reminder.js');
+    const hud = context.add(new Panel('Hud'));
+    const core = hud.add(new Panel('', ['HudCore']));
+    const bar = core.add(new Panel('TopBar'));
+    const group = bar.add(new Panel('', ['GameClock']));
+    let clock = group.add(new Panel('GameTime')); clock.text = '4:49';
+    const r = runtime(context);
+    r.runLayout('Bridge-Buff-Reminder/panorama/layout/base_hud.xml');
     r.advance();
     assert.equal(r.events.length, 0);
     clock.text = '4:50';
@@ -147,9 +168,11 @@ function runtime(context, extra = {}) {
     assert.deepEqual(r.events, [['PlaySoundEffect', 'BuffReminder.Alarm']]);
     clock.text = '-0:01';
     r.advance();
-    clock.alive = false;
-    clock = new Panel('GameTime');
+    bar.SetParent(new Panel('RetiredTopBar'));
+    clock.text = '4:50';
+    clock = core.add(new Panel('TopBar')).add(new Panel('', ['GameClock'])).add(new Panel('GameTime'));
     r.advance();
+    assert.equal(r.events.length, 1, 'a living clock under the previous top bar is ignored');
     clock.text = '1:04:50';
     r.advance();
     assert.equal(r.events.length, 2, 'a replacement clock preserves valid hour-format alerts');
@@ -161,6 +184,41 @@ function runtime(context, extra = {}) {
     context.alive = false;
     r.advance();
     assert.equal(r.jobs.size, 0);
+}
+// Both chat automations must follow the active controls rather than a living,
+// detached set of controls captured on an earlier retry.
+for (const [layout, kind, message] of [
+    ['Good-Game-After-Death/panorama/layout/hud_modifiers.xml', 'death', 'Good Game!'],
+    ['Well-Played-On-Kill/panorama/layout/hud_damage_impact.xml', 'kill', 'Well Played!']
+]) {
+    const hud = new Panel('Hud'), core = hud.add(new Panel('', ['HudCore']));
+    const chat = core.add(new Panel('Chat', ['ChatTarget_GameAll']));
+    const addControls = () => {
+        const controls = chat.add(new Panel('ChatControls'));
+        const input = controls.add(new Panel('ChatInput'));
+        controls.add(new Panel('ChatTargetLabel'));
+        return { controls, input };
+    };
+    const previous = addControls();
+    const context = core.add(new Panel(kind === 'death' ? 'hud_modifiers' : 'damage_impact'));
+    const trigger = kind === 'death'
+        ? hud.add(new Panel('gameplay_hud_dead')).add(new Panel('respawn_timer')).add(new Panel('', ['respawn_number']))
+        : context.add(new Panel('damageImpactInfo')).add(new Panel('', ['damageImpactInstance']));
+    const submissions = [];
+    const r = runtime(context, { DispatchEvent: (event, panel) => {
+        if (event === 'CitadelChatInputSubmitted') submissions.push([panel, panel.text]);
+    } });
+    r.runLayout(layout);
+    if (kind === 'death') { trigger.text = '12'; trigger.visible = true; }
+    else trigger.AddClass('killed');
+    r.advance();
+    r.advance();
+    previous.controls.SetParent(new Panel('RetiredControls'));
+    const current = addControls();
+    r.advance();
+    r.advance();
+    assert.deepEqual(submissions, [[current.input, message]], kind + ' must address the current native input');
+    assert.equal(previous.input.IsValid(), true);
 }
 // The MVP include must not start a second poller or reset match completion.
 {
@@ -231,11 +289,11 @@ async function bridgeTest() {
 // a reply cannot choose a different chat channel from the recorded request.
 {
     const chat = new Panel('Chat', ['ChatTarget_GameAll']);
-    const input = chat.add(new Panel('ChatInput'));
-    const target = chat.add(new Panel('ChatTargetLabel'));
+    const controls = chat.add(new Panel('ChatControls'));
+    const input = controls.add(new Panel('ChatInput'));
+    controls.add(new Panel('ChatTargetLabel'));
     const navigations = []; let onTitle;
     const r = runtime(chat, {
-        ModHudLookup: {find: id => ({Chat: chat, ChatInput: input, ChatTargetLabel: target})[id]},
         RegisterEventHandler: (event, panel, fn) => { onTitle = fn; },
         CreatePanel: (type, parent, id) => {
             const panel = parent.add(new Panel(id, [], type));
@@ -243,7 +301,7 @@ async function bridgeTest() {
             return panel;
         }
     });
-    r.run('Anti-Toxic-Chat/panorama/scripts/anti_toxic_chat.js');
+    r.runLayout('Anti-Toxic-Chat/panorama/layout/chat.xml');
     const parse = url => JSON.parse(decodeURIComponent(url.slice(url.indexOf('#') + 1)));
     const hello = parse(navigations[0]);
     input.text = 'one'; r.sandbox.OnAntiToxicSubmit();
@@ -256,5 +314,5 @@ async function bridgeTest() {
     onTitle('AT2:' + JSON.stringify({op: 'result', id: 1, session: hello.session, text: 'reply'}));
     assert.equal(navigations.length, 3); assert.equal(parse(navigations[2]).text, 'two');
 }
-bridgeTest().then(() => console.log('PASS: native parry angle/anchor, commend lifecycle/targets, HTTPS bridge hash round-trip.'))
+bridgeTest().then(() => console.log('PASS: Parry panel routes, Bridge clock, chat ownership, Commend lifecycle and HTTPS bridge.'))
     .catch(error => { console.error(error); process.exitCode = 1; });

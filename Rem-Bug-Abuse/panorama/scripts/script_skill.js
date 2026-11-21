@@ -26,6 +26,13 @@
         return State.cachedRoot;
     }
 
+    function findSignatureSlot(root) {
+        const hud = root?.id === "Hud" ? root : root?.FindChild("Hud");
+        const core = hud?.Children().find(panel => panel.BHasClass("HudCore"));
+        const signature = core?.FindChild("AbilitiesContainer")?.FindChild("hud_signature");
+        return signature?.FindChildTraverse("slot_signature_3") || null;
+    }
+
     function SafeClick(panel) {
         if (!panel || !panel.IsValid()) return false;
         var attempts = [
@@ -53,7 +60,7 @@
             return;
         }
 
-        var slot3 = $.ModHudLookup.find("slot_signature_3");
+        var slot3 = findSignatureSlot(root);
         if (!slot3) {
             ResetCombo();
             return;
@@ -110,7 +117,7 @@
         var root = GetUIRoot();
         if (!root) return;
 
-        var slot3 = $.ModHudLookup.find("slot_signature_3");
+        var slot3 = findSignatureSlot(root);
         if (!slot3) return;
 
         var tier1Pip = slot3.FindChildTraverse("AbilityUnlock1");

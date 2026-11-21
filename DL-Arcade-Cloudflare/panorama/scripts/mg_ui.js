@@ -155,25 +155,17 @@
     }
 
     // ── escape-menu button injection ────────────────────────────────────────
-    function topRoot() {
-        let root = $.GetContextPanel();
-        // climb to the very top so FindChildTraverse can reach the escape-menu subtree
-        for (let i = 0; i < 40 && root && root.GetParent && root.GetParent(); i++) root = root.GetParent();
-        return root;
-    }
-    function findAnchor() {
-        let root = topRoot();
-        if (!root || !root.FindChildTraverse) return null;
-        // SubOptions holds Settings/Quit; fall back to the Menu container.
-        return $.ModHudLookup.find("SubOptions") || $.ModHudLookup.find("Menu");
+    function findEscapeMenu() {
+        const context = $.GetContextPanel();
+        const hud = context.id === "Hud" ? context : context.FindChild("Hud");
+        return hud?.FindChild("EscapeMenu") || null;
     }
 
-    // The native escape menu panel (id="EscapeMenu", type CitadelHudEscapeMenu). It
-    // always exists in hud.xml; ".ShowEscapeMenu" is toggled on an ancestor to open it.
-    function findEscapeMenu() {
-        let root = topRoot();
-        return $.ModHudLookup.find("EscapeMenu");
+    function findAnchor() {
+        const menu = findEscapeMenu()?.FindChild("LeftStripe")?.FindChild("Menu");
+        return menu?.FindChild("SubOptions") || menu || null;
     }
+
     function isEscapeOpen() {
         let p = findEscapeMenu();
         for (let i = 0; i < 40 && p; i++) {
@@ -186,26 +178,28 @@
     // Our overlay lives in a separate HUD tree and can't reliably sit above it for input,
     // so a misclick over the game area closed the menu. Disable its hit-testing while our
     // modal is open, restore it when we're done.
+    let blockedEscapeBackground = null;
     function setEscapeBackgroundActive(active) {
-        let root = topRoot();
-        const bg = $.ModHudLookup.find("EscapeBackground");
-        if (bg) { try { bg.SetAttributeString("hittest", active ? "true" : "false"); } catch (e) {} }
+        const next = active ? null : findEscapeMenu()?.FindChild("EscapeBackground");
+        if (next === blockedEscapeBackground) return;
+        if (blockedEscapeBackground?.IsValid()) {
+            try { blockedEscapeBackground.SetAttributeString("hittest", "true"); } catch (error) {}
+        }
+        blockedEscapeBackground = next;
+        if (next?.IsValid()) {
+            try { next.SetAttributeString("hittest", "false"); } catch (error) {}
+        }
     }
 
-    // Cached handle to the injected button. The loop below runs for the WHOLE match, and
-    // ensureEscapeButton's early-out only fires after findAnchor has already walked up to 40
-    // parents and run two FindChildTraverse sweeps of the entire HUD tree - every 1.5 s, for
-    // every player, including those who never open the mod. One IsValid check skips all of it.
-    // The engine rebuilds the escape menu on some transitions, which invalidates the panel; that
-    // is exactly when the handle goes stale and the full search runs again.
     let escBtn = null;
-
     function ensureEscapeButton() {
         const anchor = findAnchor();
-        if (!anchor) return;
-        if (anchor.FindChild && anchor.FindChild("MG_EscapeButton")) return; // already there
-        const existing = anchor.FindChildTraverse ? anchor.FindChildTraverse("MG_EscapeButton") : null;
-        if (existing) return;
+        if (escBtn?.IsValid()) {
+            if (escBtn.GetParent() === anchor) return;
+            escBtn.DeleteAsync(0);
+        }
+        escBtn = null;
+        if (!anchor || anchor.FindChild("MG_EscapeButton")) return;
 
         const btn = $.CreatePanel("Button", anchor, "MG_EscapeButton");
         btn.AddClass("nav_menu_item");
@@ -221,14 +215,8 @@
         log("escape button injected");
     }
 
-    // Cached handle to the injected button. The loop below runs for the WHOLE match, and
-    // ensureEscapeButton's early-out only fires after findAnchor has already walked up to 40
-    // parents and run two FindChildTraverse sweeps of the entire HUD tree - every 1.5 s, for
-    // every player, including those who never open the mod. One IsValid check skips all of it.
-    // The engine rebuilds the escape menu on some transitions, which invalidates the panel; that
-    // is exactly when the handle goes stale and the full search runs again.
     function startInjectionLoop() {
-        if (!(escBtn && escBtn.IsValid && escBtn.IsValid())) ensureEscapeButton();
+        ensureEscapeButton();
         $.Schedule(1.5, startInjectionLoop);
     }
 

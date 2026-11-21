@@ -96,18 +96,13 @@
     }
 
     function findAccountId() {
-        let root = $.GetContextPanel();
+        const context = $.GetContextPanel();
         try {
-            while (root && root.GetParent && root.GetParent()) root = root.GetParent();
-        } catch (e) {}
-        if (!root || !root.FindChildTraverse) return "";
-        try {
-            const partyContainer = $.ModHudLookup.find("CitadelPartyContainer");
-            const party = partyContainer && partyContainer.FindChildTraverse("CitadelParty");
-            const localPlayer = party && party.FindChildTraverse("LocalPlayer");
-            const avatar = localPlayer && localPlayer.FindChildTraverse("AvatarImage");
-            return accountIdFromPanel(avatar);
-        } catch (e2) {
+            const hud = context.id === "Hud" ? context : context.FindChild("Hud");
+            const party = hud?.FindChild("CitadelPartyContainer")?.FindChild("CitadelParty");
+            const localPlayer = party?.FindChildTraverse("LocalPlayer");
+            return accountIdFromPanel(localPlayer?.FindChildTraverse("AvatarImage"));
+        } catch (error) {
             return "";
         }
     }

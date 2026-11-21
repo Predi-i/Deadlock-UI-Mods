@@ -21,14 +21,8 @@
             return State.rootPanel;
         }
 
-        var root = $.GetContextPanel();
-        var guard = 0;
-        while (root && root.GetParent && root.GetParent() && guard < 50) {
-            root = root.GetParent();
-            guard++;
-        }
-
-        State.rootPanel = root || null;
+        const context = $.GetContextPanel();
+        State.rootPanel = context.id === "Hud" ? context : context.FindChild("Hud");
         return State.rootPanel;
     }
 
@@ -37,7 +31,11 @@
             return State.minimapPanel;
         }
         if (root) {
-            State.minimapPanel = $.ModHudLookup.find('hud_minimap') || $.ModHudLookup.find('minimap_container');
+            const core = root.Children().find(panel => panel.BHasClass("HudCore"));
+            const gameplay = core?.FindChild("gameplay_hud");
+            const mapOwner = gameplay?.Children().find(panel => panel.BHasClass("clamp_width"));
+            const container = mapOwner?.FindChild("minimap_persp")?.FindChild("minimap_container");
+            State.minimapPanel = container?.FindChild("HudMinimapContainer")?.FindChild("hud_minimap") || container;
         }
         return State.minimapPanel;
     }

@@ -8,7 +8,6 @@ no upstream counterpart and do not belong in this manifest.
 ```text
 python tools/update_mods.py --game-root <GameTracking-checkout> --check
 python tools/update_mods.py --game-root <GameTracking-checkout>
-python tools/sync_hud_lookup.py
 ```
 
 The updater reads committed upstream blobs and normalizes the Viewer's compiled
@@ -228,26 +227,20 @@ behavior tests there and run them through the source gate where applicable.
 
 ## HUD lookup maintenance
 
-`hud_lookup.js` is the canonical source for standalone mod copies. Change it here
-and run `sync_hud_lookup.py`; every mod packages its own copy. Routes come from
-native XML and the maintainer's complete October 1 Panorama Debugger tree.
-They descend through direct children, with small scoped traversals only where
-anonymous native wrappers have no stable ID. Missing scopes never fall back to
-searching the whole HUD. Valid panel handles are cached and replaced after deletion.
-The BuffModifiers route deliberately retains the first native center-modifier
-branch selected by the previous whole-HUD depth-first lookup.
+Each standalone feature resolves its own native panel sources in its active
+script context. The routes follow current extracted XML and captured Debugger
+ownership. Revalidate cached handles against their current parent, and keep a
+descendant lookup inside the verified component when the native layout creates
+anonymous wrappers. Parry uses the center-modifier branch so health and aura
+copies of BuffModifiers cannot change its source.
 
 ```text
-python -m unittest discover -s tools/tests -v
 node tools/tests/runtime_regressions.cjs
 node tools/audit_hud_lookups.cjs <full-capture.json> [baseline-git-ref]
 ```
 
-The capture audit verifies the target identity of each optimized route against
-the captured depth-first lookup, including duplicate IDs, and exercises Active
-Stats with native value-label fixtures. It also checks cache replacement, class-
-and event-driven scoreboard transitions, and reload cleanup. Its equivalent
-unscoped benchmark is a stress comparison of the same lookups, not the previous
-mods' actual per-frame workload. An optional baseline ref runs the old Active
-Stats script separately. Counts describe the model's traversal work, not FPS,
-native CPU time, valid healthbar rendering, or panels absent from another state.
+The runtime regressions load the standalone scripts against their owned native
+branches and exercise source replacement. The capture audit exercises Active
+Stats with native value labels, scoreboard transitions and reload cleanup.
+Supply a baseline ref to run the old Active Stats script on the same capture.
+Its operation counters describe modeled work.

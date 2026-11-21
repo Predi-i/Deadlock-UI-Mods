@@ -15,6 +15,9 @@
     var State = {
         rootPanel: null,
         clockPanel: null,
+        clockGroup: null,
+        topBar: null,
+        hudCore: null,
         lastAlertTime: -1
     };
     let lastClockText;
@@ -25,25 +28,12 @@
     }
 
     function getRoot() {
-        var top = CTX;
-        var guard = 0;
+        // base_hud.xml loads this script on the HUD's window owner.
+        return CTX.id === "Hud" ? CTX : CTX.FindChild("Hud");
+    }
 
-        if (isValidPanel(State.rootPanel)) {
-            return State.rootPanel;
-        }
-
-        while (top && top.GetParent && top.GetParent() && guard < 50) {
-            top = top.GetParent();
-            guard++;
-        }
-
-        if (!top) {
-            State.rootPanel = null;
-            return null;
-        }
-
-        State.rootPanel = $.ModHudLookup.find("Hud") || top;
-        return State.rootPanel;
+    function belongsTo(panel, owner) {
+        return isValidPanel(panel) && isValidPanel(owner) && panel.GetParent() === owner;
     }
 
     function isModeIgnored(root) {
@@ -56,11 +46,14 @@
     }
 
     function getCurrentTime(root) {
-        if (!root) return null;
-
-        if (!isValidPanel(State.clockPanel)) {
-            State.clockPanel = $.ModHudLookup.find("GameTime");
-            if (!State.clockPanel) return null;
+        if (!isValidPanel(root)) return null;
+        if (!belongsTo(State.hudCore, root) || !belongsTo(State.topBar, State.hudCore) ||
+            !belongsTo(State.clockGroup, State.topBar) || !belongsTo(State.clockPanel, State.clockGroup)) {
+            State.hudCore = root.Children().find(panel => panel.BHasClass("HudCore"));
+            State.topBar = State.hudCore?.FindChild("TopBar");
+            State.clockGroup = State.topBar?.Children().find(panel => panel.BHasClass("GameClock"));
+            State.clockPanel = State.clockGroup?.FindChild("GameTime");
+            if (!isValidPanel(State.clockPanel)) return null;
         }
 
         var text = State.clockPanel.text;
@@ -98,7 +91,11 @@
     function loop() {
         if (!CTX || !CTX.IsValid()) return;
 
-        var root = getRoot();
+        const root = getRoot();
+        if (root !== State.rootPanel) {
+            State.rootPanel = root;
+            State.lastAlertTime = -1;
+        }
 
         if (isModeIgnored(root)) {
             State.lastAlertTime = -1;

@@ -4,32 +4,23 @@
     const REBUTTAL_PARRY_COOLDOWN = 2.75;
 
     var State = {
-        cachedRoot: null,
         cachedGunData: null,
-        cachedInventory: null,
         cachedBuffModifiers: null,
         customParryLabel: null,
     };
 
-    function GetUIRoot() {
-        if (State.cachedRoot && State.cachedRoot.IsValid()) {
-            return State.cachedRoot;
+    function getHudCore() {
+        for (let panel = context.GetParent(), steps = 0; panel?.IsValid() && steps < 12; steps++) {
+            if (panel.BHasClass("HudCore")) return panel;
+            panel = panel.GetParent();
         }
-        var root = $.GetContextPanel();
-        while (root && root.GetParent && root.GetParent()) {
-            root = root.GetParent();
-        }
-        State.cachedRoot = root || null;
-        return State.cachedRoot;
+        return null;
     }
 
-    function HasRebuttal(root) {
-        if (!State.cachedInventory || !State.cachedInventory.IsValid()) {
-            State.cachedInventory = $.ModHudLookup.find("StatsAndModsContainer");
-        }
-        if (!State.cachedInventory) return false;
-        
-        var rebuttals = State.cachedInventory.FindChildrenWithClassTraverse("parryRebuttal");
+    function HasRebuttal() {
+        const inventory = child(getHudCore(), "StatsAndModsContainer");
+        if (!inventory) return false;
+        const rebuttals = inventory.FindChildrenWithClassTraverse("parryRebuttal");
         if (!rebuttals || rebuttals.length === 0) return false;
 
         for (var i = 0; i < rebuttals.length; i++) {
@@ -47,7 +38,7 @@
             // Counterspell and any future higher-tier parry items.
             var isTier1 = false;
             var curr = el.GetParent();
-            while (curr && curr.IsValid() && curr !== State.cachedInventory) {
+            while (curr && curr.IsValid() && curr !== inventory) {
                 var pid = curr.id;
                 if (pid === "CitadelHudQuickbuy" || pid === "QuickBuyQueueContainer" || pid === "Shop" || pid === "RecentPurchasesPanel") {
                     isValid = false;
@@ -64,14 +55,29 @@
         return false;
     }
 
-    function IsCarryingUrn(root) {
-        if (!State.cachedBuffModifiers || !State.cachedBuffModifiers.IsValid()) {
-            State.cachedBuffModifiers = $.ModHudLookup.find("BuffModifiers");
+    function IsCarryingUrn() {
+        // BuffModifiers also occurs in the health and aura layouts. The
+        // center modifiers owner is the source for this cooldown.
+        const core = getHudCore();
+        const modifiers = State.cachedBuffModifiers;
+        if (!inCenterModifiers(modifiers, core)) {
+            const alive = child(child(core, "gameplay_hud"), "gameplay_hud_alive");
+            const center = child(child(alive, "status_bars"), "hud_modifiers");
+            State.cachedBuffModifiers = child(center, "BuffModifiers");
         }
-        if (!State.cachedBuffModifiers) return false;
-        
-        var idolBuffs = State.cachedBuffModifiers.FindChildrenWithClassTraverse("MODIFIER_STATE_HOLDING_IDOL");
+        const buffs = State.cachedBuffModifiers;
+        if (!buffs) return false;
+        const idolBuffs = buffs.FindChildrenWithClassTraverse("MODIFIER_STATE_HOLDING_IDOL");
         return idolBuffs && idolBuffs.length > 0;
+    }
+
+    function inCenterModifiers(panel, core) {
+        if (!panel?.IsValid() || !core) return false;
+        for (const id of ["hud_modifiers", "status_bars", "gameplay_hud_alive", "gameplay_hud"]) {
+            panel = panel.GetParent();
+            if (!panel?.IsValid() || panel.id !== id) return false;
+        }
+        return panel.GetParent() === core;
     }
 
     const context = $.GetContextPanel();
@@ -97,8 +103,8 @@
         if (message !== lastFailure) $.Msg('[ParryTimer] ' + message);
         lastFailure = message;
     };
-    const child = (panel, id) => panel && panel.IsValid()
-        ? panel.Children().find(node => node.id === id) : null;
+    const child = (panel, id) => panel?.IsValid()
+        ? panel.FindChild(id) : null;
 
     // Native C++ writes the radial clip on this border; the icon is static.
     function readAngle(panel) {
@@ -126,11 +132,12 @@
         let phase = 'resolve native panels';
         try {
             let gun = State.cachedGunData;
-            if (!gun || !gun.IsValid()) {
-                gun = child(context, 'gun_data') || $.ModHudLookup.find('gun_data');
+            if (!gun?.IsValid() || gun.GetParent() !== context) {
+                gun = child(context, 'gun_data');
                 State.cachedGunData = gun;
             }
-            if (!holder || !holder.IsValid() || !border || !border.IsValid()) {
+            if (!holder?.IsValid() || holder.GetParent() !== gun ||
+                !border?.IsValid() || border.GetParent() !== holder) {
                 holder = child(gun, 'parry_unavailable');
                 border = child(holder, 'ParryCooldownBorder');
                 lastAngle = null;
@@ -173,7 +180,7 @@
             const angle = active ? readAngle(border) : null;
             if (active && angle === null) diagnose('Native radial clip is unreadable: ' + String(border.style.clip).slice(0, 160));
             phase = 'check urn modifier';
-            const carryingUrn = active && angle !== null && angle > 0 && IsCarryingUrn(GetUIRoot());
+            const carryingUrn = active && angle !== null && angle > 0 && IsCarryingUrn();
             if (carryingUrn) diagnose('Timer hidden: holding urn');
             if (active && angle === 0) diagnose('Timer hidden: native radial sweep is zero');
             if (!active || angle === null || angle <= 0 || carryingUrn) {
@@ -188,7 +195,7 @@
                 // Native abilities.vdata: 4.5s base, Rebuttal subtracts 1.75s.
                 // Read inventory once per cycle; never estimate angular speed
                 // from wall-clock timing or divide by a tiny angle difference.
-                cooldownDuration = HasRebuttal(GetUIRoot()) ? REBUTTAL_PARRY_COOLDOWN : BASE_PARRY_COOLDOWN;
+                cooldownDuration = HasRebuttal() ? REBUTTAL_PARRY_COOLDOWN : BASE_PARRY_COOLDOWN;
             }
             lastAngle = angle;
             const text = Math.max(0.1, angle / 360 * cooldownDuration).toFixed(1);

@@ -24,6 +24,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { parseLayoutScriptSource } = require("../../tools/panorama/layout_scripts.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const SCRIPTS = path.join(ROOT, "panorama", "scripts");
@@ -92,17 +93,10 @@ function makeFake$() {
     return $;
 }
 
-// The real load order from panorama/layout/base_hud.xml.
-const ORDER = [
-    "rules/ttt.js", "rules/checkers.js", "rules/chess.js",
-    "rules/connectfour.js", "rules/durak.js", "rules/poker.js",
-    "mg_wordle_words.generated.js", "mg_pixelbattle_palette.generated.js",
-    "mg_geoguesser_cities.generated.js", "mg_geo_credits.generated.js",
-    "mg_sound.js", "mg_net.js", "mg_games.js",
-    "mg_checkers.js", "mg_ttt.js", "mg_chess.js", "mg_connectfour.js",
-    "mg_durak.js", "mg_poker.js", "mg_wordle.js", "mg_pixelbattle.js",
-    "mg_geoguesser.js", "mg_ui.js",
-];
+const layoutPath = path.join(ROOT, "panorama", "layout", "base_hud.xml");
+const { scripts } = parseLayoutScriptSource(fs.readFileSync(layoutPath, "utf8"), layoutPath,
+    { root: ROOT, requireScripts: true });
+const ORDER = scripts.map(script => path.relative(SCRIPTS, script.absPath));
 
 console.log("\n=== every shipped script must EVALUATE without throwing ===\n");
 
@@ -137,11 +131,13 @@ const MG = $.MG || {};
 
 console.log("\n=== Escape watcher lifetime ===\n");
 const context = $.GetContextPanel();
-const nativeMenu = makePanel("Panel", context, "EscapeMenu");
+const hud = makePanel("CitadelHud", context, "Hud");
+const nativeMenu = makePanel("Panel", hud, "EscapeMenu");
 const background = makePanel("Panel", nativeMenu, "EscapeBackground");
 background.SetAttributeString = (_key, value) => { background.hittest = value === "true"; };
-const anchor = makePanel("Panel", nativeMenu, "SubOptions");
-$.ModHudLookup = { find: id => [nativeMenu, background, anchor].find(panel => panel.id === id) };
+const stripe = makePanel("Panel", nativeMenu, "LeftStripe");
+const menu = makePanel("Panel", stripe, "Menu");
+const anchor = makePanel("Panel", menu, "SubOptions");
 MG.Net.loadImage = () => {};
 const jobsNamed = name => [...pending].filter(([, job]) => job.callback.name === name);
 const runJob = name => {
@@ -182,9 +178,27 @@ ok(overlay.style.visibility === "visible" && !background.hittest &&
     "a cancelled callback cannot retire or duplicate a reopened overlay's watcher");
 byClass(overlay, "mg-close").events.onactivate();
 open();
+const retiredButton = anchor.FindChild("MG_EscapeButton");
+let retiredButtonReleased = false;
+retiredButton.DeleteAsync = () => { retiredButtonReleased = true; };
+nativeMenu.SetParent(makePanel("Panel", null, "RetiredMenuOwner"));
+hud.children.splice(hud.children.indexOf(nativeMenu), 1);
+const replacementMenu = makePanel("Panel", hud, "EscapeMenu");
+const replacementBackground = makePanel("Panel", replacementMenu, "EscapeBackground");
+replacementBackground.SetAttributeString = (_key, value) => { replacementBackground.hittest = value === "true"; };
+const replacementStripe = makePanel("Panel", replacementMenu, "LeftStripe");
+const replacementItems = makePanel("Panel", replacementStripe, "Menu");
+runJob("watchEscape");
+ok(background.hittest && replacementBackground.hittest && jobsNamed("watchEscape").length === 0,
+    "replacing the menu releases input on the previous living backdrop");
+runJob("startInjectionLoop");
+const replacementButton = replacementItems.FindChild("MG_EscapeButton");
+ok(retiredButtonReleased && !!replacementButton, "the button follows the current menu when the old owner survives");
+replacementMenu.AddClass("ShowEscapeMenu");
+replacementButton.events.onactivate();
 overlay.IsValid = () => false;
 runJob("watchEscape");
-ok(background.hittest && jobsNamed("watchEscape").length === 0,
+ok(replacementBackground.hittest && jobsNamed("watchEscape").length === 0,
     "an invalidated overlay restores native input and retires its watcher");
 
 // Pure engines the client predictor and the worker share.
