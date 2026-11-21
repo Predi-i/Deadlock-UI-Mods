@@ -249,6 +249,111 @@ function Parse-RunFlags {
     }
 }
 
+function Get-SubstringEditDistance {
+    param([string]$Query, [string]$Name)
+
+    # A zero first row and the minimum of the last row allow a match anywhere
+    # within the name. Adjacent swapped letters count as one edit.
+    $previous = [int[]]::new($Name.Length + 1)
+    $older = $null
+    for ($row = 1; $row -le $Query.Length; $row++) {
+        $current = [int[]]::new($Name.Length + 1)
+        $current[0] = $row
+        for ($column = 1; $column -le $Name.Length; $column++) {
+            $substitution = $previous[$column - 1] + [int]($Query[$row - 1] -cne $Name[$column - 1])
+            $distance = [Math]::Min($substitution, 1 + [Math]::Min($previous[$column], $current[$column - 1]))
+            if ($row -gt 1 -and $column -gt 1 -and $Query[$row - 1] -ceq $Name[$column - 2] -and
+                $Query[$row - 2] -ceq $Name[$column - 1]) {
+                $distance = [Math]::Min($distance, $older[$column - 2] + 1)
+            }
+            $current[$column] = $distance
+        }
+        $older = $previous
+        $previous = $current
+    }
+    $best = $Query.Length
+    foreach ($distance in $previous) { $best = [Math]::Min($best, $distance) }
+    return $best
+}
+
+function Resolve-ModSelection {
+    param([string]$Selection, [string[]]$Names)
+
+    if ([string]::IsNullOrWhiteSpace($Selection)) { return }
+    if ($Selection -match '^\+?\d+$') {
+        $number = 0
+        if ([int]::TryParse($Selection, [ref]$number) -and $number -ge 1 -and $number -le $Names.Count) {
+            return $Names[$number - 1]
+        }
+        return
+    }
+    $exact = @($Names | Where-Object { $_ -eq $Selection })
+    if ($exact.Count) { return $exact }
+
+    $separator = '[^\p{L}\p{Nd}]+'
+    $words = @($Selection.ToLowerInvariant() -split $separator | Where-Object { $_ })
+    if (-not $words.Count) { return }
+    $query = $words -join ''
+    $candidates = foreach ($name in $Names) {
+        [pscustomobject]@{ Name = $name; Key = $name.ToLowerInvariant() -replace $separator, '' }
+    }
+    $exact = @($candidates | Where-Object { $_.Key -ceq $query })
+    if ($exact.Count) { return $exact.Name }
+    $partial = @($candidates | Where-Object { $_.Key.Contains($query) })
+    if ($partial.Count) { return $partial.Name }
+
+    # Match individual keywords so omitted words in a mod name are allowed.
+    # Keep short fragments like v2 literal and only auto-select a unique best match.
+    $bestScore = [int]::MaxValue
+    $bestNames = [System.Collections.Generic.List[string]]::new()
+    foreach ($candidate in $candidates) {
+        $score = 0
+        foreach ($word in $words) {
+            if ($candidate.Key.Contains($word)) { continue }
+            $limit = [Math]::Min(2, [int][Math]::Floor($word.Length / 4))
+            if (-not $limit) { $score = [int]::MaxValue; break }
+            $distance = Get-SubstringEditDistance -Query $word -Name $candidate.Key
+            if ($distance -gt $limit) { $score = [int]::MaxValue; break }
+            $score += $distance
+        }
+        if ($score -eq [int]::MaxValue -or $score -gt $bestScore) { continue }
+        if ($score -lt $bestScore) {
+            $bestNames.Clear()
+            $bestScore = $score
+        }
+        $bestNames.Add($candidate.Name)
+    }
+    return $bestNames
+}
+
+function Read-BuildDestination {
+    param([string]$ModName)
+
+    while ($true) {
+        Write-Host "`nSelect build destination:" -ForegroundColor Cyan
+        Write-Host "[1] Local ($(Split-Path $ScriptDir -Leaf)/builds/$ModName.vpk)"
+        Write-Host "[2] Game Addons Folder ($AddonsDir)"
+        Write-Host '[3] Cancel build'
+        Write-Host '[0] Settings'
+        Write-Host '[S] Start Deadlock'
+        Write-Host '[R] Restart Deadlock'
+
+        $parsedRun = Parse-RunFlags -InputText (Read-Host 'Enter 1, 2, 3, 0, S, or R')
+        switch ($parsedRun.Command.ToUpperInvariant()) {
+            '0' {
+                Show-SettingsMenu -ConfigObject $Config
+                $null = Resolve-BuildPaths
+            }
+            'S' { Start-Deadlock }
+            'R' {
+                Kill-Deadlock
+                Start-Deadlock
+            }
+            { $_ -in @('1', '2', '3') } { return $parsedRun }
+        }
+    }
+}
+
 # Invokes a native executable safely. Under PowerShell 5.1 with
 # $ErrorActionPreference = 'Stop', any line a native tool writes to stderr (even
 # harmless banners) is promoted to a terminating NativeCommandError, which would
@@ -415,7 +520,7 @@ while ($true) {
     $Force = $LaunchForce
     if (-not $Batch) { Clear-Host }
     Write-Host "=== Deadlock Mod Compiler (Incremental Build) ===" -ForegroundColor Cyan
-    Write-Host "Tip: add '-Force' (or '-f') after the number, e.g. '6 -Force', for a full clean rebuild of that mod.`n" -ForegroundColor DarkGray
+    Write-Host "Tip: add '-Force' (or '-f') after the mod name or number for a full clean rebuild.`n" -ForegroundColor DarkGray
     
     $SelectedMod = $InitialMod
 
@@ -446,7 +551,7 @@ while ($true) {
 
         $validSelection = $false
         while (-not $validSelection) {
-            $rawSelection = Read-Host "Enter the number of the mod to compile"
+            $rawSelection = Read-Host 'Enter a mod name or number'
 
             $parsedRun = Parse-RunFlags -InputText $rawSelection
             $Force = $LaunchForce -or $parsedRun.Force
@@ -479,10 +584,15 @@ while ($true) {
                     continue
                 }
                 default {
-                    $parsed = 0
-                    if ([int]::TryParse($selection, [ref]$parsed) -and $parsed -ge 1 -and $parsed -le $folders.Count) {
-                        $SelectedMod = $folders[$parsed - 1].Name
+                    $matchingNames = @(Resolve-ModSelection -Selection $selection -Names $folders.Name)
+                    if ($matchingNames.Count -eq 1) {
+                        $SelectedMod = $matchingNames[0]
                         $validSelection = $true
+                        Write-Host "Selected: $SelectedMod" -ForegroundColor Green
+                    } elseif ($matchingNames.Count -gt 1) {
+                        Write-Host "Several mods match: $($matchingNames -join ', '). Enter a longer name or menu number." -ForegroundColor Yellow
+                    } elseif ($selection) {
+                        Write-Host "No mod matches '$selection'." -ForegroundColor Yellow
                     }
                 }
             }
@@ -502,43 +612,18 @@ while ($true) {
         Wait-KeyPressAndExit
     }
 
-    $BuildMode = 0
-    if ($Config.ExecutionMode -eq "BuildAndRestart") {
+    if ($Config.ExecutionMode -eq 'BuildAndRestart' -or $Config.BuildDestination -eq 'Addons') {
         $BuildMode = 2
+    } elseif ($Config.BuildDestination -eq 'Builds') {
+        $BuildMode = 1
     } else {
-        if ($Config.BuildDestination -eq "Builds") { $BuildMode = 1 } 
-        elseif ($Config.BuildDestination -eq "Addons") { $BuildMode = 2 } 
-        else {
-            Write-Host "`nSelect build destination:" -ForegroundColor Cyan
-            Write-Host "[1] Local ($(Split-Path $ScriptDir -Leaf)/builds/$SelectedMod.vpk)"
-            Write-Host "[2] Game Addons Folder ($AddonsDir)"
-            Write-Host "[0] Settings"
-            Write-Host "[S] Start Deadlock"
-            Write-Host "[R] Restart Deadlock"
-            while ($BuildMode -notin @(1, 2)) {
-                $parsedRun = Parse-RunFlags -InputText (Read-Host "Enter 1, 2, 0, S, or R")
-                $selection = $parsedRun.Command.ToUpperInvariant()
-                switch ($selection) {
-                    '0' {
-                        Show-SettingsMenu -ConfigObject $Config
-                        $null = Resolve-BuildPaths
-                    }
-                    'S' { Start-Deadlock }
-                    'R' {
-                        Kill-Deadlock
-                        Start-Deadlock
-                    }
-                    '1' {
-                        $Force = $Force -or $parsedRun.Force
-                        $BuildMode = 1
-                    }
-                    '2' {
-                        $Force = $Force -or $parsedRun.Force
-                        $BuildMode = 2
-                    }
-                }
-            }
+        $destination = Read-BuildDestination -ModName $SelectedMod
+        if ($destination.Command -eq '3') {
+            if ($SelfBuildMode) { break }
+            continue
         }
+        $Force = $Force -or $destination.Force
+        $BuildMode = [int]$destination.Command
     }
 
     $mutex = $null

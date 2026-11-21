@@ -11,11 +11,47 @@ if ($errors.Count) { throw ($errors | Out-String) }
 function Assert-True($Condition, $Message) {
     if (-not $Condition) { throw $Message }
 }
-foreach ($name in @('Parse-RunFlags', 'Get-AutoVtexBody', 'Invoke-CompileQueue')) {
+foreach ($name in @('Parse-RunFlags', 'Get-AutoVtexBody', 'Invoke-CompileQueue', 'Get-SubstringEditDistance',
+        'Resolve-ModSelection', 'Read-BuildDestination')) {
     $function = $ast.Find({ param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }.GetNewClosure(), $true)
     . ([scriptblock]::Create($function.Extent.Text))
+}
+
+$v2 = 'Match-History-Cards-Redesign_V2'
+$v1 = 'Match-History-Cards-Redesign'
+$mods = @('Active-Stats', $v1, $v2, 'Parry-Cooldown', 'Mid-Boss-Camera')
+foreach ($selection in @('3', 'MATCH-HISTORY-CARDS-REDESIGN_V2', 'match history cards redesign v2',
+        'redesign v2', 'match cards v2', 'match histroy cards v2', 'match histroy cardz v2')) {
+    $resolved = @(Resolve-ModSelection -Selection $selection -Names $mods)
+    Assert-True ($resolved.Count -eq 1 -and $resolved[0] -ceq $v2) "V2 selection failed for '$selection'"
+}
+Assert-True ((Resolve-ModSelection -Selection 'match history cards redesign' -Names $mods) -eq $v1) 'Exact name did not win over a longer version'
+Assert-True ((Resolve-ModSelection -Selection 'Parry-Coldown' -Names $mods) -eq 'Parry-Cooldown') 'Missing letter was not corrected'
+Assert-True ((Resolve-ModSelection -Selection 'active stats' -Names @('Active-Stats')) -eq 'Active-Stats') 'Single mod could not be selected'
+foreach ($selection in @('match history', 'match histroy')) {
+    $resolved = @(Resolve-ModSelection -Selection $selection -Names $mods)
+    Assert-True ($resolved.Count -eq 2 -and $resolved -contains $v1 -and $resolved -contains $v2) "Ambiguous selection chose a mod for '$selection'"
+}
+foreach ($selection in @('', '99', 'xyzxyz', 'match cards v3')) {
+    Assert-True (@(Resolve-ModSelection -Selection $selection -Names $mods).Count -eq 0) "Unexpected selection for '$selection'"
+}
+$parsed = Parse-RunFlags 'match histroy v2 -f'
+Assert-True ($parsed.Force -and (Resolve-ModSelection -Selection $parsed.Command -Names $mods) -eq $v2) 'Fuzzy selection lost the force flag'
+
+& {
+    $ScriptDir = Split-Path $BuilderPath
+    $AddonsDir = 'test addons'
+    $replies = [System.Collections.Generic.Queue[string]]::new()
+    foreach ($reply in @('invalid', '3', '1 -f', '2')) { $replies.Enqueue($reply) }
+    function Read-Host { $replies.Dequeue() }
+    $destination = Read-BuildDestination -ModName $v2
+    Assert-True ($destination.Command -eq '3') 'Cancel did not return to the mod picker'
+    $destination = Read-BuildDestination -ModName $v2
+    Assert-True ($destination.Command -eq '1' -and $destination.Force) 'Local selection lost the force flag'
+    $destination = Read-BuildDestination -ModName $v2
+    Assert-True ($destination.Command -eq '2' -and -not $destination.Force) 'Game selection picked up a prior force flag'
 }
 foreach ($flag in @('-Force', '--force', '-f', '--f', 'f')) {
     $result = Parse-RunFlags "2 $flag"
@@ -202,4 +238,4 @@ Add-File $root 'pak03_000.vpk' 900
 $target = Get-AddonBuildTarget -Directory $root -Mod 'Cards' -Registry $script:savedRegistry
 Assert-True ((Split-Path $target.Path -Leaf) -eq 'pak04_dir.vpk') 'Changed shard was treated as owned'
 
-'PASS: flags, VPK replacement/rollback, addon ownership and concurrent slot changes (no compiler or VPK filesystem writes)'
+'PASS: mod selection, cancel, flags, VPK replacement/rollback and addon ownership (no compiler or VPK filesystem writes)'

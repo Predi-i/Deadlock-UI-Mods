@@ -64,8 +64,11 @@ Install [Reduced CSDK 12](https://deadlockmodding.pages.dev/modding-tools/csdk-1
 
 1. Clone or download this repository.
 2. Run `tools\build_mod.bat`.
-3. Select the mod from the menu.
-4. Find the generated `.vpk` in `tools\builds`.
+3. Enter the mod's number or name. A partial name or typo works when it
+   uniquely identifies a mod. For example, `match histroy v2` selects
+   `Match-History-Cards-Redesign_V2`. Add `-f` for a full rebuild.
+4. Choose `1` to build in `tools\builds`, `2` to install in the game addons
+   folder, or `3` to cancel and return to the mod list.
 
 The builder is based on Deadlock-Mod-Compiler. Keep
 `build_mod_helpers.ps1` beside `build_mod.ps1` when copying the tool.
