@@ -17,6 +17,8 @@ native/mod edits, ambiguous anchors, moved/deleted nodes and changed mod inserti
 contexts. Clean source merges still require client verification. Base CSS copies
 are refreshed verbatim. CSS `extension` entries retain their local rules and
 inherit updates through a verified, separately tracked native base import.
+The original stylesheet path is an import-only wrapper. Import the matching
+local `base/` stylesheet and then the component rules under `features/`.
 Changes to fully `owned` replacements require manual review; acknowledge a
 reviewed file with `--revision <reviewed-commit> --accept-review <mod-path>`.
 
@@ -207,6 +209,22 @@ bytes against compiler output before publication. Source-only checks run with
 `python tools/run_source_checks.py`; they do not invoke a compiler/packer or the
 VPK filesystem tests. The maintainer performs compilation/repacking and client
 verification; agents must not dispatch these publication workflows as a test.
+
+The source gate runs the shared suite in `tests/panorama/` and checks tracked
+and new non-ignored `<mod>/panorama/styles/**/*.css` files. It checks stylesheet
+delimiters, repeated `:not()` on a selector component, the UTF-8 selector-list
+budget and the native import wrapper contract. The manifest identifies native
+extensions, intentional full replacements and source-merged stylesheets.
+Existing native XML includes keep pointing at the wrapper's original resource
+path.
+
+Run `node --test tests/panorama/*.test.cjs` for the portable fixtures. These
+files and `tools/panorama/` mirror the QOLLOCK originals so this checkout and
+its CI can run independently. The fixtures also cover layout script include
+order and stylesheet source routing. For local stylesheet investigations, run
+`node ../tools/panorama/trace_style_sources.cjs .Selector --json` from the mod's
+directory. Feature regressions belong in the target mod's test suite. Add new
+behavior tests there and run them through the source gate where applicable.
 
 ## HUD lookup maintenance
 
