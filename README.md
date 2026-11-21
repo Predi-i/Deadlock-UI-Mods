@@ -67,7 +67,7 @@ Install [Reduced CSDK 12](https://deadlockmodding.pages.dev/modding-tools/csdk-1
 3. Select the mod from the menu.
 4. Find the generated `.vpk` in `tools\builds`.
 
-The builder uses the same core scripts as Deadlock-Mod-Compiler. Keep
+The builder is based on Deadlock-Mod-Compiler. Keep
 `build_mod_helpers.ps1` beside `build_mod.ps1` when copying the tool.
 MP3 files under `sounds` are converted automatically to 16-bit PCM WAV in the
 temporary content directory before compilation to `.vsnd_c`. FFmpeg must be on
@@ -75,15 +75,18 @@ PATH. The source MP3, sample rate and channel count are preserved; unchanged
 inputs reuse the generated WAV. Refer to the sound's `.vsnd` path in
 `soundevents/*.vsndevts`. Missing FFmpeg, conversion failures and an MP3/WAV pair
 with the same path and stem stop the build before packing.
-TTF fonts and supported precompiled resources are staged directly; unsupported
-formats are reported. HTML/JSON/TXT are not automatically shipped as game assets.
+TTF and OTF fonts and supported precompiled resources are staged directly.
+Unsupported formats are reported. HTML/JSON/TXT are excluded from the build.
 Changed or removed PNG/TGA files requeue texture descriptors, including custom
-ones. This is not a general dependency graph for all Source 2 resource types.
+ones. The builder removes stale staged outputs and checks that every planned
+asset exists before packing. Staging is isolated by source checkout.
 Packing uses a temporary directory and replacement backups; a failed replacement
 attempts rollback. Split-file replacement is not crash-atomic.
-Addon allocation reuses existing valid mod assignments or the first free
-`pak01`-`pak99` slot based on actual files, not stale registry entries.
-If all slots are occupied, remove unused addons before building.
+Addon installs reuse a slot when the installed index and data archives match
+the fingerprints saved at the last successful install. Otherwise the builder
+uses the first free slot from `pak01` to `pak99`, including when it encounters
+an old name-only assignment. If a slot changes during the build, installation
+stops. Remove any older copy of the same mod once you have identified its files.
 
 Offline checks (no compiler, packer or VPK filesystem operations):
 

@@ -201,7 +201,7 @@ CI uses the same FFmpeg MP3-to-PCM-WAV converter as the local builder before
 sound compilation; the Windows release workflow installs FFmpeg if needed.
 CI prepares PNG/TGA descriptors using the existing local builder's format,
 compiles supported sound/image and XML/CSS/JS resources, and stages supported
-precompiled resources/fonts. HTML/JSON/TXT do not become game assets automatically.
+precompiled resources and TTF/OTF fonts. HTML/JSON/TXT do not become game assets automatically.
 CI packs with pinned [ValvePython vpk 1.4.0](https://github.com/ValvePython/vpk),
 uses unique content/game staging trees, and verifies package paths, checksums and
 bytes against compiler output before publication. Source-only checks run with

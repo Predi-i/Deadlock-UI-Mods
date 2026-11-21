@@ -68,22 +68,6 @@ function Wait-KeyPressAndExit {
     exit 1
 }
 
-function Get-ModRegistry {
-    if (Test-Path $RegistryPath) {
-        try {
-            $jsonObj = Get-Content $RegistryPath -Raw | ConvertFrom-Json
-            $hash = @{}
-            $jsonObj.psobject.properties | ForEach-Object { $hash[$_.Name] = $_.Value }
-            return $hash
-        } catch { return @{} }
-    }
-    return @{}
-}
-
-function Save-ModRegistry ($RegistryMap) {
-    $RegistryMap | ConvertTo-Json -Depth 2 | Set-Content $RegistryPath -Encoding UTF8
-}
-
 function Kill-Deadlock {
     $process = Get-Process -Name "project8" -ErrorAction SilentlyContinue
     if (-not $process) { $process = Get-Process -Name "deadlock" -ErrorAction SilentlyContinue }
@@ -130,7 +114,10 @@ function Show-SettingsMenu {
                 $ConfigObject.CsdkPath = Read-Host "Enter CSDK path"
             }
             '5' {
-                $null = Resolve-BuildPaths
+                if (-not (Resolve-BuildPaths)) {
+                    Write-Warning 'Set a valid CSDK path before clearing staging.'
+                    continue
+                }
                 $csdk = $script:CsdkRoot
                 $targets = @(
                     (Join-Path $csdk "content\citadel_addons"),
@@ -141,22 +128,28 @@ function Show-SettingsMenu {
                 foreach ($t in $targets) { Write-Host "  $t" }
                 $confirm = Read-Host "Type Y to confirm"
                 if ($confirm.Trim().ToUpperInvariant() -eq 'Y') {
-                    foreach ($t in $targets) {
-                        if (Test-Path $t) {
-                            try {
-                                Get-ChildItem -Path $t -Force -ErrorAction Stop | Remove-Item -Recurse -Force -ErrorAction Stop
-                                Write-Host "  Cleared: $t" -ForegroundColor Green
-                            } catch {
-                                Write-Host "  Failed to clear $t : $($_.Exception.Message)" -ForegroundColor Red
-                            }
-                        } else {
-                            Write-Host "  Not found (skipped): $t" -ForegroundColor DarkGray
+                    $mutex = $null
+                    try {
+                        $mutex = Enter-ModBuild
+                        if (Test-Path -LiteralPath $CachePath) {
+                            Remove-Item -LiteralPath $CachePath -Force
                         }
-                    }
-
-                    if (Test-Path $CachePath) {
-                        Remove-Item -Path $CachePath -Force -ErrorAction SilentlyContinue
-                        Write-Host "  Build cache reset." -ForegroundColor Green
+                        foreach ($target in $targets) {
+                            Assert-BuildChildPath -Path $target -Parent $csdk
+                            if (-not (Test-Path -LiteralPath $target -PathType Container)) { continue }
+                            foreach ($entry in (Get-ChildItem -LiteralPath $target -Force)) {
+                                Assert-BuildChildPath -Path $entry.FullName -Parent $target
+                                Remove-Item -LiteralPath $entry.FullName -Recurse -Force
+                            }
+                            Write-Host "  Cleared: $target" -ForegroundColor Green
+                        }
+                    } catch {
+                        Write-Host $_.Exception.Message -ForegroundColor Red
+                    } finally {
+                        if ($mutex) {
+                            $mutex.ReleaseMutex()
+                            $mutex.Dispose()
+                        }
                     }
                 } else {
                     Write-Host "  Cancelled." -ForegroundColor DarkGray
@@ -170,15 +163,6 @@ function Show-SettingsMenu {
             }
         }
     }
-}
-
-function Get-CompileKeyForFile($FileInfo) {
-    return (Get-FileHash -Path $FileInfo.FullName -Algorithm MD5).Hash
-}
-
-function Get-CompiledOutputPath($BaseDir, $RelativePath, $CompiledExtension) {
-    $compiledPath = [System.IO.Path]::ChangeExtension($RelativePath, $CompiledExtension.TrimStart('.'))
-    return Join-Path $BaseDir $compiledPath
 }
 
 # Generates a minimal .vtex descriptor (KV3) for a bare .png/.tga that ships
@@ -284,6 +268,30 @@ function Invoke-NativeCommand {
         $ErrorActionPreference = $prevEAP
     }
     return [pscustomobject]@{ Output = $output; ExitCode = $code }
+}
+
+function Invoke-CompileQueue {
+    param([string]$Compiler, [object[]]$Queue)
+    if (-not $Queue.Count) {
+        Write-Host '  No assets need compilation.' -ForegroundColor Green
+        return
+    }
+
+    # An old file cannot serve as proof that the new source compiled.
+    foreach ($entry in $Queue) {
+        if (Test-Path -LiteralPath $entry.Output -PathType Leaf) { Remove-Item -LiteralPath $entry.Output -Force }
+    }
+    $batchSize = 25
+    $batches = [math]::Ceiling($Queue.Count / $batchSize)
+    for ($index = 0; $index -lt $batches; $index++) {
+        $batch = @($Queue | Select-Object -Skip ($index * $batchSize) -First $batchSize)
+        Write-Host "  Compiling batch $($index + 1)/$batches ($($batch.Count) files)..." -ForegroundColor Yellow
+        $arguments = foreach ($entry in $batch) { '-i'; $entry.Input }
+        $result = Invoke-NativeCommand -FilePath $Compiler -Arguments ($arguments + '-nop4')
+        if ($result.ExitCode -ne 0) {
+            throw "Compilation failed in batch $($index + 1) (exit $($result.ExitCode)):`n$($result.Output -join [Environment]::NewLine)"
+        }
+    }
 }
 
 # Resolves Steam / addons / CSDK locations from the current $Config into
@@ -482,10 +490,13 @@ while ($true) {
     }
 
     $InitialMod = $null
+    if ([IO.Path]::GetFileName($SelectedMod) -ne $SelectedMod -or $SelectedMod -in @('.', '..')) {
+        throw "Invalid mod folder name: $SelectedMod"
+    }
     $ModSourcePath = Join-Path $RepoRoot $SelectedMod
     if ($Batch -and $SourcePath) { $ModSourcePath = (Resolve-Path -LiteralPath $SourcePath).Path }
 
-    if (-not (Test-Path $ModSourcePath)) {
+    if (-not (Test-Path -LiteralPath $ModSourcePath -PathType Container)) {
         if ($Batch) { throw "Mod source folder not found: $ModSourcePath" }
         Write-Host "ERROR: Mod folder '$SelectedMod' not found." -ForegroundColor Red
         Wait-KeyPressAndExit
@@ -530,369 +541,79 @@ while ($true) {
         }
     }
 
-    $OutputVpk = ""
-    if ($Batch) {
-        $OutputVpk = [System.IO.Path]::GetFullPath($OutputPath)
-        $outputDirectory = Split-Path $OutputVpk
-        if (-not (Test-Path -LiteralPath $outputDirectory)) {
-            New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+    $mutex = $null
+    try {
+        $mutex = Enter-ModBuild
+        if (-not (Resolve-BuildPaths)) {
+            throw "CSDK compiler/packer not found at '$CsdkRoot'. Open Settings ([0]) to set a valid CSDK path."
         }
-    } elseif ($BuildMode -eq 1) {
-        if (Test-Path $BuildsDir -PathType Leaf) { Remove-Item $BuildsDir -Force }
-        if (-not (Test-Path $BuildsDir)) { New-Item -ItemType Directory -Force -Path $BuildsDir | Out-Null }
-        $OutputVpk = Join-Path $BuildsDir "$SelectedMod.vpk"
-    } else {
-        if (-not (Test-Path $AddonsDir)) {
+
+        $addonTarget = $null
+        $Registry = $null
+        if ($Batch) {
+            $OutputVpk = [IO.Path]::GetFullPath($OutputPath)
+        } elseif ($BuildMode -eq 1) {
+            $OutputVpk = Join-Path $BuildsDir "$SelectedMod.vpk"
+        } else {
             $gameDir = Split-Path $AddonsDir
             if (-not (Test-Path -LiteralPath $gameDir -PathType Container)) {
                 throw "Deadlock game directory not found: $gameDir"
             }
-            New-Item -ItemType Directory -Force -Path $AddonsDir | Out-Null
+            [IO.Directory]::CreateDirectory($AddonsDir) | Out-Null
+            $Registry = Read-BuildMap -Path $RegistryPath
+            $addonTarget = Get-AddonBuildTarget -Directory $AddonsDir -Mod $SelectedMod -Registry $Registry
+            $OutputVpk = $addonTarget.Path
         }
-        $Registry = Get-ModRegistry
-        $AssignedPak = $Registry[$SelectedMod]
-        if ($AssignedPak -match '^pak(?:0[1-9]|[1-9][0-9])_dir\.vpk$' -and (Test-Path -LiteralPath (Join-Path $AddonsDir $AssignedPak))) {
-            $OutputVpk = Join-Path $AddonsDir $AssignedPak
-        } else {
-            $AssignedPak = Get-NextPakName -TargetDir $AddonsDir
-            $Registry[$SelectedMod] = $AssignedPak
-            Save-ModRegistry -RegistryMap $Registry
-            $OutputVpk = Join-Path $AddonsDir $AssignedPak
+        if ([IO.Path]::GetExtension($OutputVpk) -ne '.vpk') {
+            throw "Expected a .vpk output path: $OutputVpk"
         }
-    }
+        [IO.Directory]::CreateDirectory((Split-Path $OutputVpk)) | Out-Null
 
-    Write-Host "`n=== Starting build process for: $SelectedMod ===" -ForegroundColor Green
-    Write-Host "Destination: $OutputVpk" -ForegroundColor DarkGray
+        Write-Host "`n=== Starting build process for: $SelectedMod ===" -ForegroundColor Green
+        Write-Host "Destination: $OutputVpk" -ForegroundColor DarkGray
 
-    $TempContent = Join-Path $CsdkRoot "content\citadel_addons\build_$SelectedMod"
-    $TempGame    = Join-Path $CsdkRoot "game\citadel_addons\build_$SelectedMod"
-    foreach ($entry in @(@($TempContent, "content"), @($TempGame, "game"))) {
-        Assert-BuildChildPath -Path $entry[0] -Parent (Join-Path $CsdkRoot "$($entry[1])\citadel_addons")
-    }
-
-    try {
-        if (-not (Test-Path $Compiler) -or -not (Test-Path $Packer)) {
-            throw "CSDK compiler/packer not found at '$CsdkRoot'. Open Settings ([0]) to set a valid CSDK path."
-        }
-
-        if ($Config.ExecutionMode -eq "BuildAndRestart") { Kill-Deadlock }
-
-        if ($Force) {
-            Write-Host "Cleaning temp build folders for this mod..." -ForegroundColor Yellow
-            if (Test-Path $TempContent) { Remove-Item -Path $TempContent -Recurse -Force }
-            if (Test-Path $TempGame) { Remove-Item -Path $TempGame -Recurse -Force }
-        }
-
-        $BuildCache = @{}
-        if (Test-Path $CachePath) {
-            try {
-                $json = Get-Content $CachePath -Raw | ConvertFrom-Json
-                $json.psobject.properties | ForEach-Object { $BuildCache[$_.Name] = $_.Value }
-            } catch {}
-        }
-
-        if (-not (Test-Path $TempContent)) { New-Item -ItemType Directory -Force -Path $TempContent | Out-Null }
-        if (-not (Test-Path $TempGame)) { New-Item -ItemType Directory -Force -Path $TempGame | Out-Null }
+        $ModSourcePath = (Get-Item -LiteralPath $ModSourcePath -ErrorAction Stop).FullName
+        $stageName = Get-BuildStageName -Mod $SelectedMod -Source $ModSourcePath
+        $contentRoot = Join-Path $CsdkRoot 'content/citadel_addons'
+        $gameRoot = Join-Path $CsdkRoot 'game/citadel_addons'
+        $TempContent = Join-Path $contentRoot $stageName
+        $TempGame = Join-Path $gameRoot $stageName
+        Assert-BuildChildPath -Path $TempContent -Parent $contentRoot
+        Assert-BuildChildPath -Path $TempGame -Parent $gameRoot
 
         Write-Host "Step 1/3: Checking for modified files (Hashing)..." -ForegroundColor Cyan
+        $plan = Get-BuildPlan -Source $ModSourcePath
+        $cache = Read-BuildMap -Path $CachePath
+        $prefix = "$([IO.Path]::GetFullPath($CsdkRoot))|$stageName|"
+        $previous = @{}
+        foreach ($key in @($cache.Keys)) {
+            if ($key.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $previous[$key.Substring($prefix.Length)] = $cache[$key]
+                $cache.Remove($key)
+            }
+        }
+
+        # Staging is mutated in place. Invalidate its saved hashes first so an
+        # interrupted build cannot leave a half-compiled tree looking current.
+        if ($previous.Count) { Write-BuildJson -Path $CachePath -Data $cache }
         if ($Force) {
-            Write-Host "  Force rebuild enabled for this run." -ForegroundColor Yellow
+            Write-Host 'Cleaning staging for this mod...' -ForegroundColor Yellow
+            foreach ($path in @($TempContent, $TempGame)) {
+                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+            }
+            $previous = @{}
         }
-        
-        # Only files living under a known Source 2 content root are build inputs.
-        # Everything else in a mod folder (node_modules, package.json, *.md, a
-        # server/ or tools/ dir, etc.) is dev clutter: a whitelist keeps it out
-        # of hashing and, crucially, stops stray node_modules\**\*.js from being
-        # compiled to .vjs_c and packed into the VPK. Dot files/dirs stay excluded.
-        $ContentRoots = @(
-            'panorama', 'soundevents', 'sounds', 'materials', 'models',
-            'particles', 'scripts', 'resource', 'maps', 'shaders', 'vscripts'
-        )
-        $SourceFiles = Get-ChildItem -Path $ModSourcePath -Recurse -File | Where-Object {
-            $rel = $_.FullName.Substring($ModSourcePath.Length + 1)
-            $segments = $rel -split '[\\/]'
-            if ($segments | Where-Object { $_.StartsWith('.') }) { return $false }
-            return ($ContentRoots -contains $segments[0].ToLowerInvariant())
+        $queue = Update-BuildStaging -Plan $plan -Previous $previous -Content $TempContent -Game $TempGame
+
+        Write-Host 'Step 2/3: Compiling assets...' -ForegroundColor Cyan
+        Invoke-CompileQueue -Compiler $Compiler -Queue $queue
+        Remove-StaleBuildFiles -Directory $TempGame -Expected $plan.Outputs
+        Assert-BuildOutputs -Plan $plan -Game $TempGame
+        if ($queue) { Write-Host "  Finished compiling $(@($queue).Count) files." -ForegroundColor Green }
+        foreach ($inputFile in $plan.Inputs) {
+            $cache[$prefix + $inputFile.Relative] = $inputFile.Hash
         }
-        $CurrentFiles = @{}
-        $FilesToCompile = New-Object System.Collections.Generic.List[string]
-        
-        $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-        $AllowedExts = @('.xml', '.css', '.js', '.vsndevts', '.wav', '.vtex', '.vdata', '.vsvg', '.svg', '.vpcf', '.vmdl', '.vmat')
-        $CompileOutputs = @{
-            '.xml'      = '.vxml_c'
-            '.css'      = '.vcss_c'
-            '.js'       = '.vjs_c'
-            '.vsndevts' = '.vsndevts_c'
-            '.wav'      = '.vsnd_c'
-            '.mp3'      = '.vsnd_c'
-            '.vtex'     = '.vtex_c'
-            '.vdata'    = '.vdata_c'
-            '.vsvg'     = '.vsvg_c'
-            '.svg'      = '.vsvg_c'
-            '.vpcf'     = '.vpcf_c'
-            '.vmdl'     = '.vmdl_c'
-            '.vmat'     = '.vmat_c'
-            '.png'      = '.vtex_c'
-            '.tga'      = '.vtex_c'
-        }
-        $AutoVtexSourceExts = @('.png', '.tga')
-        $AutoWavSourceExts = @('.mp3')
-        $StaleCompiledExts = @('.vxml_c', '.vcss_c', '.vjs_c', '.vsndevts_c', '.vsnd_c', '.vtex_c', '.vdata_c', '.vsvg_c', '.vpcf_c', '.vmdl_c', '.vmat_c')
-        $DirectExts = @('.ttf') + $StaleCompiledExts
-        $imagesChanged = $false
-        $unsupportedFiles = New-Object System.Collections.Generic.List[string]
-        
-        $updatedCount = 0
-        $changedFiles = New-Object System.Collections.Generic.List[string]
-
-        foreach ($file in $SourceFiles) {
-            $relPath = $file.FullName.Substring($ModSourcePath.Length + 1)
-            if ($file.Extension -notin ($AllowedExts + $AutoVtexSourceExts + $AutoWavSourceExts + $DirectExts)) {
-                $unsupportedFiles.Add($relPath)
-                continue
-            }
-            $cacheKey = "${SelectedMod}|${relPath}".ToLower()
-            $CurrentFiles[$cacheKey] = $true
-
-            $compileKey = Get-CompileKeyForFile -FileInfo $file
-            $contentDest = Join-Path $TempContent $relPath
-            if ($AutoWavSourceExts -contains $file.Extension) {
-                $wavRelPath = [IO.Path]::ChangeExtension($relPath, '.wav')
-                if (Test-Path -LiteralPath (Join-Path $ModSourcePath $wavRelPath)) {
-                    throw "Conflicting sound inputs: '$relPath' and '$wavRelPath'. Keep only one source for this sound."
-                }
-                $contentDest = Join-Path $TempContent $wavRelPath
-                # The generated WAV stays live on unchanged incremental builds.
-                $CurrentFiles["${SelectedMod}|${wavRelPath}".ToLower()] = $true
-            }
-            $compiledDest = $null
-            if ($CompileOutputs.ContainsKey($file.Extension)) {
-                $compiledDest = Get-CompiledOutputPath -BaseDir $TempGame -RelativePath $relPath -CompiledExtension $CompileOutputs[$file.Extension]
-            }
-
-            $cachedCompileKey = $null
-            if ($BuildCache.Contains($cacheKey)) {
-                $cachedCompileKey = [string]$BuildCache[$cacheKey]
-            }
-
-            $hashChanged = $Force -or $null -eq $cachedCompileKey -or $cachedCompileKey.Trim() -ne $compileKey
-            if ($AutoVtexSourceExts -contains $file.Extension -and $hashChanged) { $imagesChanged = $true }
-            $contentMissing = -not (Test-Path $contentDest)
-            $compiledMissing = $compiledDest -and -not (Test-Path $compiledDest)
-
-            if ($AutoVtexSourceExts -contains $file.Extension) {
-                $relDir = Split-Path $relPath
-                $relBase = [System.IO.Path]::GetFileNameWithoutExtension($relPath)
-                $bareCompiled = Join-Path $TempGame (Join-Path $relDir "$relBase.vtex_c")
-                $compiledMissing = (-not (Test-Path $bareCompiled))
-            }
-
-            $needsCopy = $hashChanged -or $contentMissing
-            $needsCompile = $hashChanged -or $compiledMissing
-
-            if ($needsCopy) {
-                $dir = Split-Path $contentDest
-                if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-
-                if ($AutoWavSourceExts -contains $file.Extension) {
-                    Write-Host "  Converting MP3 to WAV: $relPath" -ForegroundColor DarkGray
-                    Convert-Mp3ToWav -Source $file.FullName -Destination $contentDest
-                } else {
-                    Copy-Item -Path $file.FullName -Destination $contentDest -Force
-                }
-
-                if ($file.Extension -eq '.vtex') {
-                    $content = [System.IO.File]::ReadAllText($contentDest)
-                    if ($content -match '"m_algorithm"\s+"string"') {
-                        $content = $content -replace '("m_algorithm"\s+"string"\s+)"[^"]+"', '$1""'
-                        [System.IO.File]::WriteAllText($contentDest, $content, $Utf8NoBom)
-                    }
-                }
-            }
-
-            if (($AllowedExts -contains $file.Extension -or $AutoWavSourceExts -contains $file.Extension) -and ($needsCopy -or $needsCompile)) {
-                $FilesToCompile.Add($contentDest)
-            }
-            # These resources are consumed directly rather than compiled.
-            if ($DirectExts -contains $file.Extension) {
-                $rawDest = Join-Path $TempGame $relPath
-                if ($hashChanged -or -not (Test-Path -LiteralPath $rawDest)) {
-                    $rawDir = Split-Path $rawDest
-                    if (-not (Test-Path -LiteralPath $rawDir)) { New-Item -ItemType Directory -Path $rawDir -Force | Out-Null }
-                    Copy-Item -LiteralPath $file.FullName -Destination $rawDest -Force
-                }
-            }
-
-            if ($AutoVtexSourceExts -contains $file.Extension) {
-                $bareVtexSourcePath = [System.IO.Path]::ChangeExtension($file.FullName, '.vtex')
-                if (Test-Path $bareVtexSourcePath) {
-                    if ($needsCopy -or $needsCompile) {
-                        Write-Host "  Skipping bare auto-vtex for $relPath (custom .vtex present)" -ForegroundColor DarkGray
-                    }
-                } else {
-                    $genBareVtexPath = [System.IO.Path]::ChangeExtension($contentDest, '.vtex')
-                    $genBareRelPath = $genBareVtexPath.Substring($TempContent.Length + 1)
-
-                    # Always claim the generated .vtex as a live file, even when the
-                    # source image is unchanged this run. Otherwise the orphan sweep
-                    # below sees an unregistered .vtex in TempContent, deletes it AND
-                    # its compiled .vtex_c from TempGame, and the image vanishes from
-                    # the VPK on the next incremental build (the classic "need -f
-                    # every time or my pictures disappear" bug).
-                    $CurrentFiles["${SelectedMod}|${genBareRelPath}".ToLower()] = $true
-
-                    if ($needsCopy -or $needsCompile) {
-                        $relFileName = $relPath -replace '\\', '/'
-                        $vtexBody = Get-AutoVtexBody -RelFileName $relFileName
-                        [System.IO.File]::WriteAllText($genBareVtexPath, $vtexBody, $Utf8NoBom)
-                        $FilesToCompile.Add($genBareVtexPath)
-                    }
-                }
-            }
-
-            if ($hashChanged) {
-                $BuildCache[$cacheKey] = $compileKey
-                $updatedCount++
-                $changedFiles.Add($relPath)
-            }
-        }
-
-        $KeysToRemove = New-Object System.Collections.Generic.List[string]
-        $prefix = "${SelectedMod}|".ToLower()
-        foreach ($key in $BuildCache.Keys) {
-            if ($key.StartsWith($prefix)) {
-                if (-not $CurrentFiles.Contains($key)) {
-                    $KeysToRemove.Add($key)
-                    $relPath = $key.Substring($prefix.Length)
-                    if ([IO.Path]::GetExtension($relPath) -in $AutoVtexSourceExts) { $imagesChanged = $true }
-                    
-                    $cPath = Join-Path $TempContent $relPath
-                    if (Test-Path $cPath) { Remove-Item $cPath -Recurse -Force }
-
-                    $gPath = Join-Path $TempGame $relPath
-                    if (Test-Path $gPath) { Remove-Item $gPath -Recurse -Force }
-
-                    $sourceExt = [System.IO.Path]::GetExtension($relPath).ToLowerInvariant()
-                    if ($CompileOutputs.ContainsKey($sourceExt)) {
-                        $compiledPath = Get-CompiledOutputPath -BaseDir $TempGame -RelativePath $relPath -CompiledExtension $CompileOutputs[$sourceExt]
-                        if (Test-Path $compiledPath) { Remove-Item $compiledPath -Recurse -Force }
-                    }
-                }
-            }
-        }
-        foreach ($k in $KeysToRemove) { $BuildCache.Remove($k) }
-
-        $TempContentFiles = @()
-        if (Test-Path $TempContent) {
-            $TempContentFiles = Get-ChildItem -Path $TempContent -Recurse -File
-        }
-        foreach ($tempFile in $TempContentFiles) {
-            $tempRelPath = $tempFile.FullName.Substring($TempContent.Length + 1)
-            $tempCacheKey = "${SelectedMod}|${tempRelPath}".ToLower()
-            if (-not $CurrentFiles.Contains($tempCacheKey)) {
-                Remove-Item -Path $tempFile.FullName -Force -ErrorAction SilentlyContinue
-                $tempGameFile = Join-Path $TempGame $tempRelPath
-                if (Test-Path $tempGameFile) { Remove-Item -Path $tempGameFile -Recurse -Force -ErrorAction SilentlyContinue }
-
-                $tempSourceExt = [System.IO.Path]::GetExtension($tempRelPath).ToLowerInvariant()
-                if ($CompileOutputs.ContainsKey($tempSourceExt)) {
-                    $tempCompiledPath = Get-CompiledOutputPath -BaseDir $TempGame -RelativePath $tempRelPath -CompiledExtension $CompileOutputs[$tempSourceExt]
-                    if (Test-Path $tempCompiledPath) { Remove-Item -Path $tempCompiledPath -Recurse -Force -ErrorAction SilentlyContinue }
-                }
-            }
-        }
-
-        $TempGameFiles = @()
-        if (Test-Path $TempGame) {
-            $TempGameFiles = Get-ChildItem -Path $TempGame -Recurse -File
-        }
-        foreach ($tempGameEntry in $TempGameFiles) {
-            $gameRelPath = $tempGameEntry.FullName.Substring($TempGame.Length + 1)
-            $sourceCandidate = Join-Path $ModSourcePath $gameRelPath
-            $isCompiledArtifact = $false
-            foreach ($compiledExt in $StaleCompiledExts) {
-                if ($tempGameEntry.Name.EndsWith($compiledExt)) {
-                    $isCompiledArtifact = $true
-                    break
-                }
-            }
-
-            if (-not $isCompiledArtifact -and -not (Test-Path $sourceCandidate)) {
-                Remove-Item -Path $tempGameEntry.FullName -Force -ErrorAction SilentlyContinue
-                $compiledSibling = $tempGameEntry.FullName + '_c'
-                if (Test-Path $compiledSibling) { Remove-Item -Path $compiledSibling -Recurse -Force -ErrorAction SilentlyContinue }
-            }
-        }
-
-        # CSDK resolves descriptor dependencies. Revisit every texture descriptor
-        # when an image changes, including custom descriptors with other filenames.
-        if ($imagesChanged) {
-            foreach ($descriptor in (Get-ChildItem -LiteralPath $TempContent -Recurse -Filter '*.vtex' -File)) {
-                if (-not $FilesToCompile.Contains($descriptor.FullName)) {
-                    $FilesToCompile.Add($descriptor.FullName)
-                }
-            }
-        }
-        if ($unsupportedFiles.Count -gt 0) {
-            Write-Warning ("Unsupported files excluded from the build:`n" + ($unsupportedFiles -join "`n"))
-        }
-
-        Write-Host "  Found $updatedCount new/modified files. Removed $($KeysToRemove.Count) deleted files." -ForegroundColor DarkGray
-
-        if ($changedFiles.Count -gt 0) {
-            Write-Host "  Changed files:" -ForegroundColor DarkGray
-            foreach ($changedFile in $changedFiles) {
-                Write-Host "    - $changedFile" -ForegroundColor DarkGray
-            }
-        }
-
-        Write-Host "Step 2/3: Compiling assets..." -ForegroundColor Cyan
-        $errorCount = 0
-        $totalFiles = $FilesToCompile.Count
-
-        if ($totalFiles -gt 0) {
-            $batchSize = 25
-            $batches = [math]::Ceiling($totalFiles / $batchSize)
-
-            for ($i = 0; $i -lt $batches; $i++) {
-                $batchFiles = $FilesToCompile | Select-Object -Skip ($i * $batchSize) -First $batchSize
-                $statusText = "  Compiling batch $($i + 1)/$batches ($($batchFiles.Count) files)..."
-                $padLength = [math]::Max(0, 80 - $statusText.Length)
-                Write-Host "`r$statusText$($(" " * $padLength))" -NoNewline -ForegroundColor Yellow
-
-                $compilerArgs = @()
-                foreach ($file in $batchFiles) {
-                    $compilerArgs += "-i"
-                    $compilerArgs += $file
-                }
-                $compilerArgs += "-nop4"
-
-                $compileResult = Invoke-NativeCommand -FilePath $Compiler -Arguments $compilerArgs
-
-                if ($compileResult.ExitCode -ne 0) {
-                    Write-Host "`n  [!] Error compiling batch $($i + 1)" -ForegroundColor Red
-                    Write-Host "      Details: $($compileResult.Output)" -ForegroundColor DarkRed
-                    $errorCount += $batchFiles.Count
-                }
-            }
-            Write-Host "`n  Done compiling $totalFiles files." -ForegroundColor Green
-        } else {
-            Write-Host "  No files changed since last build. Skipping compilation." -ForegroundColor Green
-        }
-
-        if ($errorCount -gt 0) {
-            throw "$errorCount files failed to compile. Aborting before VPK packing."
-        }
-
-        # Only persist the incremental-build cache after every changed source
-        # compiled successfully. Otherwise a failed source could be skipped by
-        # the next build merely because its timestamp was already cached.
-        $CacheObj = New-Object PSObject
-        foreach ($key in $BuildCache.Keys) {
-            $CacheObj | Add-Member -MemberType NoteProperty -Name $key -Value $BuildCache[$key]
-        }
-        $CacheObj | ConvertTo-Json -Depth 1 | Set-Content $CachePath -Encoding UTF8
+        Write-BuildJson -Path $CachePath -Data $cache
 
         Write-Host "Step 3/3: Packing VPK..." -ForegroundColor Cyan
         $packStage = Join-Path (Split-Path $OutputVpk) ('.build-' + [guid]::NewGuid().ToString('N'))
@@ -905,7 +626,8 @@ while ($true) {
                 Write-Host $packResult.Output -ForegroundColor DarkRed
                 throw "VPK Packer failed with exit code $($packResult.ExitCode)."
             }
-            Publish-VpkBundle -Staging $packStage -Output $OutputVpk
+            if ($Config.ExecutionMode -eq "BuildAndRestart") { Kill-Deadlock }
+            Publish-VpkBundle -Staging $packStage -Output $OutputVpk -AddonTarget $addonTarget -Registry $Registry -RegistryPath $RegistryPath
         } finally {
             # A failed rollback keeps its backup available for manual recovery.
             if (-not (Test-Path -LiteralPath (Join-Path $packStage 'previous'))) {
@@ -928,7 +650,10 @@ while ($true) {
         }
     }
     finally {
-        Start-Sleep -Milliseconds 500 
+        if ($mutex) {
+            $mutex.ReleaseMutex()
+            $mutex.Dispose()
+        }
     }
 
     if ($Batch) { break }

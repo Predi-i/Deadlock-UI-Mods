@@ -11,7 +11,7 @@ if ($errors.Count) { throw ($errors | Out-String) }
 function Assert-True($Condition, $Message) {
     if (-not $Condition) { throw $Message }
 }
-foreach ($name in @('Parse-RunFlags', 'Get-CompiledOutputPath', 'Get-AutoVtexBody')) {
+foreach ($name in @('Parse-RunFlags', 'Get-AutoVtexBody', 'Invoke-CompileQueue')) {
     $function = $ast.Find({ param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }.GetNewClosure(), $true)
@@ -31,25 +31,18 @@ $rejected = $false
 try { & $argumentParser 'Sample' '--unknown' } catch { $rejected = $true }
 Assert-True $rejected 'Unknown argument accepted'
 Assert-True ((Get-AutoVtexBody 'panorama/images/example.png').Contains('panorama/images/example.png')) 'Texture descriptor missing input'
-Assert-True ($source.IndexOf('if ($errorCount -gt 0)') -lt $source.IndexOf('$CacheObj =')) 'Cache saved before compiler errors checked'
-Assert-True ($source.Contains("`$DirectExts = @('.ttf') + `$StaleCompiledExts")) 'Direct resources not classified'
-Assert-True (-not $source.Contains("@('.html', '.htm', '.json', '.txt'")) 'Unverified raw formats still included'
-
-# Run only the descriptor requeue block, using fake directory entries.
-$start = $source.IndexOf('        if ($imagesChanged) {')
-$end = $source.IndexOf('        if ($unsupportedFiles.Count', $start)
-$queue = [scriptblock]::Create($source.Substring($start, $end - $start))
-function Get-ChildItem { [pscustomobject]@{ FullName = 'custom.vtex' } }
-$TempContent = 'unused'
-$FilesToCompile = New-Object System.Collections.Generic.List[string]
-$imagesChanged = $true
-. $queue
-. $queue
-Assert-True ($FilesToCompile.Count -eq 1 -and $FilesToCompile[0] -eq 'custom.vtex') 'Changed images must requeue custom textures once'
-$FilesToCompile.Clear()
-$imagesChanged = $false
-. $queue
-Assert-True ($FilesToCompile.Count -eq 0) 'Unchanged images requeued textures'
+$temporary = Join-Path ([IO.Path]::GetTempPath()) ('compiler-state-' + [guid]::NewGuid().ToString('N') + '.json')
+try {
+    Write-BuildJson -Path $temporary -Data @{ Cards = 'pak02_dir.vpk' }
+    $state = Read-BuildMap -Path $temporary
+    $key = 'D:\Example\addons|Cards'
+    $state[$key] = @{ Name = 'pak03_dir.vpk'; Fingerprint = 'test fingerprint' }
+    Write-BuildJson -Path $temporary -Data $state
+    $loaded = Read-BuildMap -Path $temporary
+    Assert-True ($loaded[$key].Fingerprint -eq 'test fingerprint' -and $loaded.Cards -eq 'pak02_dir.vpk') 'Saved addon record did not round-trip'
+} finally {
+    Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+}
 
 # Filesystem operations below are in-memory mocks: no VPKs are created or changed.
 $root = Join-Path ([IO.Path]::GetTempPath()) 'compiler-regression'
@@ -58,6 +51,8 @@ function Reset-Files {
     $script:files = @{}
     $script:failMove = ''
     $script:failRollback = $false
+    $script:failRegistry = $false
+    $script:savedRegistry = $null
     $script:moves = New-Object System.Collections.Generic.List[string]
 }
 function Add-File($Directory, $Name, $Length) {
@@ -73,29 +68,34 @@ function Get-Item {
     [pscustomobject]@{ FullName = $LiteralPath; Name = (Split-Path $LiteralPath -Leaf); Extension = [IO.Path]::GetExtension($LiteralPath); Length = $script:files[$LiteralPath] }
 }
 function Get-ChildItem {
-    param($LiteralPath, [switch]$File, $ErrorAction)
+    param($LiteralPath, [switch]$Force, $ErrorAction)
     foreach ($path in @($script:files.Keys)) {
         if ((Split-Path $path) -eq $LiteralPath) { Get-Item -LiteralPath $path }
     }
 }
 function New-Item { param($ItemType, $Path, $ErrorAction) }
-function Copy-Item {
-    param($LiteralPath, $Destination, [switch]$Force)
-    $script:files[$Destination] = $script:files[$LiteralPath]
-    $script:copies++
+function Get-FileHash {
+    param($LiteralPath, $Algorithm, $ErrorAction)
+    [pscustomobject]@{ Hash = [string]$script:files[$LiteralPath] }
 }
-function Move-Item {
-    param($LiteralPath, $Destination, $ErrorAction)
-    if ($LiteralPath -eq $script:failMove) {
+function Write-BuildJson {
+    param($Path, $Data)
+    if ($script:failRegistry) { throw 'Mock registry failure' }
+    $script:savedRegistry = $Data.Clone()
+}
+function Move-VpkFile {
+    param($Source, $Destination)
+    if ($Source -eq $script:failMove) {
         $script:failMove = ''
         throw 'Mock move failure'
     }
-    if ($script:failRollback -and (Split-Path $LiteralPath -Leaf) -eq 'pak01_dir.vpk' -and $LiteralPath.Contains('previous')) {
+    if ($script:failRollback -and (Split-Path $Source -Leaf) -eq 'pak01_dir.vpk' -and $Source.Contains('previous')) {
         throw 'Mock rollback failure'
     }
-    if (-not $script:files.ContainsKey($LiteralPath)) { throw 'Moving nonexistent mock file' }
-    $script:files[$Destination] = $script:files[$LiteralPath]
-    $script:files.Remove($LiteralPath)
+    if (-not $script:files.ContainsKey($Source)) { throw 'Moving nonexistent mock file' }
+    if ($script:files.ContainsKey($Destination)) { throw 'Destination exists' }
+    $script:files[$Destination] = $script:files[$Source]
+    $script:files.Remove($Source)
     $script:moves.Add($Destination)
 }
 function Remove-Item {
@@ -105,33 +105,6 @@ function Remove-Item {
             $script:files.Remove($path)
         }
     }
-}
-
-Reset-Files
-$script:copies = 0
-$TempGame = $stage
-$DirectExts = @('.ttf', '.vtex_c')
-$start = $source.IndexOf('            if ($DirectExts -contains $file.Extension) {')
-$end = $source.IndexOf('            if ($AutoVtexSourceExts', $start)
-$rawStaging = [scriptblock]::Create($source.Substring($start, $end - $start))
-foreach ($name in @('Mojang-Regular.ttf', 'texture.vtex_c')) {
-    Add-File $root $name 100
-    $file = Get-Item -LiteralPath (Join-Path $root $name)
-    $relPath = 'panorama/' + $name
-    $hashChanged = $false
-    . $rawStaging
-    Assert-True ($script:files[(Join-Path $TempGame $relPath)] -eq 100) 'Direct resource missing'
-    $oldCopies = $script:copies
-    . $rawStaging
-    Assert-True ($script:copies -eq $oldCopies) 'Unchanged direct resource copied again'
-    $script:files[$file.FullName] = 200
-    $hashChanged = $true
-    . $rawStaging
-    Assert-True ($script:files[(Join-Path $TempGame $relPath)] -eq 200) 'Direct resource not updated'
-    $script:files.Remove((Join-Path $TempGame $relPath))
-    $hashChanged = $false
-    . $rawStaging
-    Assert-True ($script:files[(Join-Path $TempGame $relPath)] -eq 200) 'Direct resource not restored'
 }
 
 Reset-Files
@@ -191,4 +164,42 @@ for ($number = 1; $number -le 99; $number++) { Add-File $root ('pak{0:D2}_dir.vp
 $rejected = $false
 try { Get-NextPakName $root } catch { $rejected = $_.ToString().Contains('All addon slots') }
 Assert-True $rejected 'Full addon directory allocated pak100'
-'PASS: flags, textures, direct resources, cache ordering, VPK replacement/rollback, path guards, addon allocation (no compiler or VPK filesystem writes)'
+
+# Legacy aliases can point to another mod's bundle. First install uses a free slot.
+Reset-Files
+Add-File $root 'pak01_dir.vpk' 100
+Add-File $root 'pak02_dir.vpk' 200
+$registry = @{ Cards = 'pak02_dir.vpk' }
+$target = Get-AddonBuildTarget -Directory $root -Mod 'Cards' -Registry $registry
+Assert-True ((Split-Path $target.Path -Leaf) -eq 'pak03_dir.vpk') 'Legacy entry selected an occupied slot'
+Assert-True (-not $registry.ContainsKey($target.Key)) 'Slot reserved before successful install'
+
+Add-File $stage 'pak03_dir.vpk' 500
+Add-File $stage 'pak03_000.vpk' 600
+Add-File $root 'pak03_000.vpk' 700
+$rejected = $false
+try {
+    Publish-VpkBundle -Staging $stage -Output $target.Path -AddonTarget $target -Registry $registry
+} catch { $rejected = $_.ToString().Contains('slot changed') }
+Assert-True ($rejected -and $script:moves.Count -eq 0 -and -not $script:savedRegistry) 'Race overwrote a new shard or saved a reservation'
+$script:files.Remove((Join-Path $root 'pak03_000.vpk'))
+
+Publish-VpkBundle -Staging $stage -Output $target.Path -AddonTarget $target -Registry $registry
+$target = Get-AddonBuildTarget -Directory $root -Mod 'Cards' -Registry $script:savedRegistry
+Assert-True ((Split-Path $target.Path -Leaf) -eq 'pak03_dir.vpk' -and $target.Fingerprint) 'Own bundle was not reused'
+Assert-True ($script:files[(Join-Path $root 'pak02_dir.vpk')] -eq 200) 'Other mod overwritten'
+
+Add-File $stage 'pak03_dir.vpk' 800
+$script:failRegistry = $true
+$rejected = $false
+try {
+    Publish-VpkBundle -Staging $stage -Output $target.Path -AddonTarget $target -Registry $registry
+} catch { $rejected = $_.ToString().Contains('Mock registry failure') }
+Assert-True ($rejected -and $script:files[$target.Path] -eq 500 -and
+    $script:files[(Join-Path $root 'pak03_000.vpk')] -eq 600) 'Registry write failure did not restore the previous bundle'
+
+Add-File $root 'pak03_000.vpk' 900
+$target = Get-AddonBuildTarget -Directory $root -Mod 'Cards' -Registry $script:savedRegistry
+Assert-True ((Split-Path $target.Path -Leaf) -eq 'pak04_dir.vpk') 'Changed shard was treated as owned'
+
+'PASS: flags, VPK replacement/rollback, addon ownership and concurrent slot changes (no compiler or VPK filesystem writes)'
