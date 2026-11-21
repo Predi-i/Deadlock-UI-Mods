@@ -140,10 +140,15 @@ function runtime(context, extra = {}) {
     const match = screen.add(new Panel('MatchID')); match.text = 'Match 123';
     const scoreboard = screen.add(new Panel('Scoreboard'));
     const team = scoreboard.add(new Panel('TeamPlayers'));
+    const addCommendButton = row => row.add(new Panel('', ['CommendContainer']))
+        .add(new Panel('CommendPlayerButton'));
     const player = team.add(new Panel('', ['Player']));
-    const button = player.add(new Panel('CommendPlayerButton'));
-    const local = team.add(new Panel('', ['Player', 'IsLocalPlayer'])); local.add(new Panel('CommendPlayerButton'));
-    const done = team.add(new Panel('', ['Player', 'CommendedPlayer'])); done.add(new Panel('CommendPlayerButton'));
+    const button = addCommendButton(player);
+    const legacy = team.add(new Panel('', ['Player']));
+    const legacyButton = legacy.add(new Panel('CommendPlayerButton'));
+    addCommendButton(team.add(new Panel('', ['Player', 'IsLocalPlayer'])));
+    addCommendButton(team.add(new Panel('', ['Player', 'CommendedPlayer'])));
+    addCommendButton(team.add(new Panel('', ['Player', 'TotalsRow'])));
     screen.add(new Panel('AutoCommendScoreboard', ['AutoCommendStyle']));
     page.add(new Panel('PlayAgainButton'));
     const r = runtime(page);
@@ -151,16 +156,24 @@ function runtime(context, extra = {}) {
         assert.equal(name, 'Activated', 'only the confirmed native activation event is accepted');
         assert.equal(source, 'mouse', 'paneleventsource is required');
         r.events.push([name, panel, source]);
+        if (panel === legacyButton) legacy.AddClass('CommendedPlayer');
     };
     const file = 'Commend-Everyone-Button/panorama/scripts/auto_commend.js';
     r.run(file); assert.equal(r.jobs.size, 1);
     const mvp = carousel.add(new Panel('MVPScreen', [], 'CitadelPostGameProgressMVP'));
     r.$.GetContextPanel = () => mvp; r.run(file); assert.equal(r.jobs.size, 1);
     r.sandbox.CommendAll();
-    // Tick first, then the single pending native activation.
+    // Tick first, then the pending native activations for both row layouts.
+    r.advance(); r.advance(); r.advance();
+    assert.equal(r.events.length, 2, 'activate only the eligible rows in both layouts');
+    assert.ok(r.events[0][1] === button, 'activate the button inside CommendContainer');
+    assert.ok(r.events[1][1] === legacyButton, 'activate the button directly under the legacy row');
+    assert.equal(page.BHasClass('AutoCommendCompleted'), false, 'the nested row still needs native acknowledgement');
+    r.sandbox.CommendAll();
+    player.AddClass('CommendedPlayer');
     r.advance(); r.advance();
-    assert.equal(r.events.length, 1); assert.equal(r.events[0][1], button);
-    assert.equal(page.BHasClass('AutoCommendCompleted'), false, 'dispatch alone is not success');
+    assert.equal(r.events.length, 2, 'skip a nested button if its row was commended while queued');
+    assert.equal(page.BHasClass('AutoCommendCompleted'), true, 'complete after the native rows acknowledge');
     page.RemoveClass('PageVisible');
     let searches = 0; const search = page.FindChildTraverse.bind(page);
     page.FindChildTraverse = id => { searches++; return search(id); };
