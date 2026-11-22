@@ -25,6 +25,7 @@ def main():
         subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tools/tests", "-p", pattern],
                        cwd=ROOT, check=True)
     subprocess.run(["node", "tools/tests/runtime_regressions.cjs"], cwd=ROOT, check=True)
+    subprocess.run(["node", "Match-History-Cards-Redesign_V2/tests/runtime.cjs"], cwd=ROOT, check=True)
     subprocess.run(["node", "--test", "HUD-Dumper/tests/hud_dumper.test.cjs"], cwd=ROOT, check=True)
     for mode in ([], ["--delayed-layout"], ["--old-layout"], ["--modern-layout"], ["--wrapped-effects"]):
         subprocess.run(["node", "Djinn-Mark-In-TopBar/tests/djinn_mark.test.cjs", *mode], cwd=ROOT, check=True)

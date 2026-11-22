@@ -1,0 +1,42 @@
+<root>
+    <styles>
+        <include src="s2r://panorama/styles/citadel_base_styles.vcss" />
+        <include src="s2r://panorama/styles/citadel_match_history_block_shared.vcss" />
+        <include src="s2r://panorama/styles/match_cards_v2.vcss" />
+    </styles>
+    <scripts>
+        <include src="s2r://panorama/scripts/match_cards_v2.vjs" />
+    </scripts>
+    <CitadelMatchHistoryBlockLarge class="matchBlock MCV2Card MCV2Large">
+        <Label id="MCV2HeroID" text="{d:hero_id}" />
+        <Panel id="MCV2CardBg" class="cardBg MCV2Layer" hittest="false" />
+        <Image id="MCV2HeroArt" class="MCV2Layer" scaling="stretch-to-fit-preserve-aspect" hittest="false" />
+        <Image id="MCV2HeroLogo" class="MCV2Layer" scaling="stretch-to-fit-preserve-aspect" hittest="false" />
+        <Panel id="MCV2ResultPlank" class="resultPlank MCV2Layer" hittest="false" />
+        <Panel id="MCV2ModeTimePlank" class="modeTimePlank MCV2Layer" hittest="false" />
+        <Panel id="MCV2ScorePlank" class="scorePlank MCV2Layer" hittest="false" />
+        <Panel class="resultArea MCV2Area">
+            <Label class="resultWin MCV2Text" text="WIN" />
+            <Label class="resultLoss MCV2Text" text="LOSS" />
+            <Label class="resultNS MCV2Text" text="NOT SCORED" />
+        </Panel>
+        <Panel class="modeArea MCV2Area"><Label class="gameMode MCV2Text" text="{s:match_mode}" /></Panel>
+        <Panel class="durationArea MCV2Area"><Label class="gameDuration MCV2Text" text="{g:citadel_match_time:match_duration}" /></Panel>
+        <Panel id="BrawlAvg" class="durationArea MCV2Area">
+            <Label class="brawlAvgDuration MCV2Text" text="{g:citadel_match_time:streetbrawl_avg_round_time} AVG" />
+        </Panel>
+        <Panel class="dateArea MCV2Area"><Label class="gameDate MCV2Text" text="{t:s:t:m:match_start_time}" /></Panel>
+        <Panel id="brawl_score" class="scoreArea MCV2Area">
+            <Label class="brawlScore MCV2Text" text="{d:streetbrawl_score_player_team}-{d:streetbrawl_score_opponent_team}" />
+        </Panel>
+        <Panel class="networthArea scoreArea MCV2Area"><Label class="gameNetworth MCV2Text" text="{s:game_networth_label}" /></Panel>
+        <Label class="heroName" text="{g:citadel_hero_name:hero_id}" />
+        <CitadelHeroImage id="HeroImage" class="heroImg" />
+        <Panel id="Overlay">
+            <Panel class="viewDetails">
+                <Label text="#Citadel_Profile_MatchHistory_ViewDetails" />
+                <Panel class="arrowIcon" />
+            </Panel>
+        </Panel>
+    </CitadelMatchHistoryBlockLarge>
+</root>
