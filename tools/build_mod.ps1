@@ -4,6 +4,7 @@ param(
     [string]$ModFolderName,
     [switch]$Force,
     [switch]$Batch,
+    [switch]$Model,
     [string]$SourcePath,
     [string]$OutputPath,
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
@@ -40,6 +41,7 @@ if (-not $Batch) { $Host.UI.RawUI.WindowTitle = "Deadlock Mod Compiler" }
 $ScriptDir = (Resolve-Path "$PSScriptRoot").Path
 $RepoRoot = (Resolve-Path "$ScriptDir\..").Path
 . (Join-Path $ScriptDir 'build_mod_helpers.ps1')
+if ($Model) { . (Join-Path $ScriptDir 'build_model_helpers.ps1') }
 
 # A build_mod folder inside a mod builds its parent instead of showing a picker.
 # Batch mode retains its explicit source and output paths.
@@ -56,7 +58,9 @@ if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Force -Path $Data
 
 $BuildsDir = Join-Path $ScriptDir "builds"
 $RegistryPath = Join-Path $DataDir "mod_registry.json"
-$ConfigPath = Join-Path $DataDir "config.json"
+$UiConfigPath = Join-Path $DataDir "config.json"
+$ConfigPath = $UiConfigPath
+if ($Model) { $ConfigPath = Join-Path $DataDir "config_model.json" }
 $CachePath = Join-Path $DataDir "build_cache.json"
 
 # ==============================================================================
@@ -93,7 +97,9 @@ function Show-SettingsMenu {
         Write-Host "[2] Execution mode:    $($ConfigObject.ExecutionMode)"
         Write-Host "[3] Steam path:        $($ConfigObject.SteamPath)"
         Write-Host "[4] CSDK path:         $($ConfigObject.CsdkPath)"
-        Write-Host "[5] Wipe CSDK citadel_addons folders (game + content)" -ForegroundColor Yellow
+        if (-not $Model) {
+            Write-Host "[5] Wipe CSDK citadel_addons folders (game + content)" -ForegroundColor Yellow
+        }
         Write-Host "[0] Back"
 
         $choice = Read-Host "Select setting"
@@ -114,6 +120,7 @@ function Show-SettingsMenu {
                 $ConfigObject.CsdkPath = Read-Host "Enter CSDK path"
             }
             '5' {
+                if ($Model) { continue }
                 if (-not (Resolve-BuildPaths)) {
                     Write-Warning 'Set a valid CSDK path before clearing staging.'
                     continue
@@ -405,7 +412,7 @@ function Invoke-CompileQueue {
 # (which previously made the in-app "fix CSDK path" Settings flow impossible).
 function Resolve-BuildPaths {
     # Release automation only needs the CSDK. Do not discover or create game addons.
-    if ($Batch) {
+    if ($Batch -and -not $Model) {
         $resolvedCsdk = $Config.CsdkPath
         if (-not (Test-Path (Join-Path $resolvedCsdk "game\bin_cs2\win64\resourcecompiler.exe"))) {
             $resolvedCsdk = Join-Path $resolvedCsdk "Reduced_CSDK_12"
@@ -415,6 +422,36 @@ function Resolve-BuildPaths {
         $script:Packer = Join-Path $resolvedCsdk "game\bin\win64\CSDKCfgVPK.exe"
         return ((Test-Path $script:Compiler) -and (Test-Path $script:Packer))
     }
+    if (-not $Batch) { Resolve-SteamPaths }
+
+    if ($Model) {
+        $tools = Resolve-ModelBuildTools -CsdkPath $Config.CsdkPath -UiConfigPath $UiConfigPath
+        $script:CsdkRoot = $Config.CsdkPath
+        $script:Compiler = $tools.Compiler
+        $script:Packer = $tools.Packer
+        $script:ToolchainError = "Reduced CSDK 13 compiler or gameinfo.gi not found at '$CsdkRoot'."
+        if ($tools) {
+            $script:CsdkRoot = $tools.Root
+            $script:ToolchainError = 'VPK packer not found. Configure the CSDK 12 path in build_mod Settings.'
+        }
+        return [bool]($Compiler -and $Packer)
+    }
+
+    $resolvedCsdk = $Config.CsdkPath
+    if (-not (Test-Path (Join-Path $resolvedCsdk "game\bin_cs2\win64\resourcecompiler.exe"))) {
+        $NestedRoot = Join-Path $resolvedCsdk "Reduced_CSDK_12"
+        if (Test-Path (Join-Path $NestedRoot "game\bin_cs2\win64\resourcecompiler.exe")) {
+            $resolvedCsdk = $NestedRoot
+        }
+    }
+    $script:CsdkRoot = $resolvedCsdk
+    $script:Compiler = Join-Path $resolvedCsdk "game\bin_cs2\win64\resourcecompiler.exe"
+    $script:Packer   = Join-Path $resolvedCsdk "game\bin\win64\CSDKCfgVPK.exe"
+
+    return ((Test-Path $script:Compiler) -and (Test-Path $script:Packer))
+}
+
+function Resolve-SteamPaths {
     $resolvedSteam = $Config.SteamPath
     if ([string]::IsNullOrWhiteSpace($resolvedSteam) -or -not (Test-Path $resolvedSteam)) {
         $resolvedSteam = "C:\Program Files (x86)\Steam"
@@ -447,19 +484,6 @@ function Resolve-BuildPaths {
         $resolvedAddons = Join-Path $resolvedSteam "steamapps\common\Deadlock\game\citadel\addons"
     }
     $script:AddonsDir = $resolvedAddons
-
-    $resolvedCsdk = $Config.CsdkPath
-    if (-not (Test-Path (Join-Path $resolvedCsdk "game\bin_cs2\win64\resourcecompiler.exe"))) {
-        $NestedRoot = Join-Path $resolvedCsdk "Reduced_CSDK_12"
-        if (Test-Path (Join-Path $NestedRoot "game\bin_cs2\win64\resourcecompiler.exe")) {
-            $resolvedCsdk = $NestedRoot
-        }
-    }
-    $script:CsdkRoot = $resolvedCsdk
-    $script:Compiler = Join-Path $resolvedCsdk "game\bin_cs2\win64\resourcecompiler.exe"
-    $script:Packer   = Join-Path $resolvedCsdk "game\bin\win64\CSDKCfgVPK.exe"
-
-    return ((Test-Path $script:Compiler) -and (Test-Path $script:Packer))
 }
 
 # ==============================================================================
@@ -471,6 +495,7 @@ $DefaultConfig = [ordered]@{
     SteamPath        = ""
     CsdkPath         = "C:\Reduced_CSDK_12"
 }
+if ($Model) { $DefaultConfig.CsdkPath = 'C:\Reduced_CSDK_13' }
 
 if ($Batch) {
     $Config = [pscustomobject]$DefaultConfig
@@ -483,7 +508,7 @@ if ($Batch) {
 } elseif (-not (Test-Path $ConfigPath)) {
     $DefaultConfig | ConvertTo-Json -Depth 2 | Set-Content $ConfigPath -Encoding UTF8
     $Config = $DefaultConfig
-    Write-Host "Created default config.json" -ForegroundColor DarkGray
+    Write-Host "Created default $(Split-Path $ConfigPath -Leaf)" -ForegroundColor DarkGray
 } else {
     try {
         $Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
@@ -496,7 +521,7 @@ if ($Batch) {
         }
         if ($configUpdated) { $Config | ConvertTo-Json -Depth 2 | Set-Content $ConfigPath -Encoding UTF8 }
     } catch {
-        Write-Host "ERROR: config.json is corrupted. Using defaults." -ForegroundColor Red
+        Write-Host "ERROR: $(Split-Path $ConfigPath -Leaf) is corrupted. Using defaults." -ForegroundColor Red
         $Config = $DefaultConfig
     }
 }
@@ -505,9 +530,10 @@ if ($Batch) {
 # PATH RESOLUTION
 # ==============================================================================
 if (-not (Resolve-BuildPaths)) {
-    if ($Batch) { throw "CSDK compiler/packer not found at '$CsdkRoot'. Configure the existing builder first." }
-    Write-Host "WARNING: CSDK compiler/packer not found at '$CsdkRoot'." -ForegroundColor Yellow
-    Write-Host "Open Settings ([0] in the menu) to set a valid CSDK path, or edit data\config.json." -ForegroundColor Yellow
+    if (-not $Model) { $ToolchainError = "CSDK compiler/packer not found at '$CsdkRoot'." }
+    if ($Batch) { throw "$ToolchainError Configure the builder first." }
+    Write-Host "WARNING: $ToolchainError" -ForegroundColor Yellow
+    Write-Host "Open Settings ([0] in the menu) or edit '$ConfigPath'." -ForegroundColor Yellow
     Start-Sleep -Seconds 2
 }
 
@@ -519,8 +545,12 @@ $InitialMod = $ModFolderName
 while ($true) {
     $Force = $LaunchForce
     if (-not $Batch) { Clear-Host }
-    Write-Host "=== Deadlock Mod Compiler (Incremental Build) ===" -ForegroundColor Cyan
-    Write-Host "Tip: add '-Force' (or '-f') after the mod name or number for a full clean rebuild.`n" -ForegroundColor DarkGray
+    if ($Model) {
+        Write-Host "=== Deadlock Model Compiler (CSDK 13) ===`n" -ForegroundColor Cyan
+    } else {
+        Write-Host "=== Deadlock Mod Compiler (Incremental Build) ===" -ForegroundColor Cyan
+        Write-Host "Tip: add '-Force' (or '-f') after the mod name or number for a full clean rebuild.`n" -ForegroundColor DarkGray
+    }
     
     $SelectedMod = $InitialMod
 
@@ -534,7 +564,8 @@ while ($true) {
         
         $folders = Get-ChildItem -Path $RepoRoot -Directory | Where-Object { 
             $_.Name -notmatch "^\." -and 
-            $_.Name -notin @("tools", "builds") 
+            $_.Name -notin @("tools", "builds") -and
+            (-not $Model -or (Test-ModelModFolder -Source $_.FullName))
         }
 
         if ($folders.Count -eq 0) {
@@ -630,6 +661,7 @@ while ($true) {
     try {
         $mutex = Enter-ModBuild
         if (-not (Resolve-BuildPaths)) {
+            if ($Model) { throw $ToolchainError }
             throw "CSDK compiler/packer not found at '$CsdkRoot'. Open Settings ([0]) to set a valid CSDK path."
         }
 
@@ -658,7 +690,9 @@ while ($true) {
         Write-Host "Destination: $OutputVpk" -ForegroundColor DarkGray
 
         $ModSourcePath = (Get-Item -LiteralPath $ModSourcePath -ErrorAction Stop).FullName
-        $stageName = Get-BuildStageName -Mod $SelectedMod -Source $ModSourcePath
+        $stageMod = $SelectedMod
+        if ($Model) { $stageMod = "model_$SelectedMod" }
+        $stageName = Get-BuildStageName -Mod $stageMod -Source $ModSourcePath
         $contentRoot = Join-Path $CsdkRoot 'content/citadel_addons'
         $gameRoot = Join-Path $CsdkRoot 'game/citadel_addons'
         $TempContent = Join-Path $contentRoot $stageName
@@ -666,41 +700,48 @@ while ($true) {
         Assert-BuildChildPath -Path $TempContent -Parent $contentRoot
         Assert-BuildChildPath -Path $TempGame -Parent $gameRoot
 
-        Write-Host "Step 1/3: Checking for modified files (Hashing)..." -ForegroundColor Cyan
-        $plan = Get-BuildPlan -Source $ModSourcePath
-        $cache = Read-BuildMap -Path $CachePath
-        $prefix = "$([IO.Path]::GetFullPath($CsdkRoot))|$stageName|"
-        $previous = @{}
-        foreach ($key in @($cache.Keys)) {
-            if ($key.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-                $previous[$key.Substring($prefix.Length)] = $cache[$key]
-                $cache.Remove($key)
-            }
-        }
-
-        # Staging is mutated in place. Invalidate its saved hashes first so an
-        # interrupted build cannot leave a half-compiled tree looking current.
-        if ($previous.Count) { Write-BuildJson -Path $CachePath -Data $cache }
-        if ($Force) {
-            Write-Host 'Cleaning staging for this mod...' -ForegroundColor Yellow
-            foreach ($path in @($TempContent, $TempGame)) {
-                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
-            }
+        if ($Model) {
+            Write-Host 'Compiling model assets...' -ForegroundColor Cyan
+            Invoke-ModelCompile -Source $ModSourcePath -Content $TempContent -Game $TempGame -Compiler $Compiler -WorkingDirectory (Join-Path $CsdkRoot 'game')
+        } else {
+            Write-Host "Step 1/3: Checking for modified files (Hashing)..." -ForegroundColor Cyan
+            $plan = Get-BuildPlan -Source $ModSourcePath
+            $cache = Read-BuildMap -Path $CachePath
+            $prefix = "$([IO.Path]::GetFullPath($CsdkRoot))|$stageName|"
             $previous = @{}
-        }
-        $queue = Update-BuildStaging -Plan $plan -Previous $previous -Content $TempContent -Game $TempGame
+            foreach ($key in @($cache.Keys)) {
+                if ($key.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    $previous[$key.Substring($prefix.Length)] = $cache[$key]
+                    $cache.Remove($key)
+                }
+            }
 
-        Write-Host 'Step 2/3: Compiling assets...' -ForegroundColor Cyan
-        Invoke-CompileQueue -Compiler $Compiler -Queue $queue
-        Remove-StaleBuildFiles -Directory $TempGame -Expected $plan.Outputs
-        Assert-BuildOutputs -Plan $plan -Game $TempGame
-        if ($queue) { Write-Host "  Finished compiling $(@($queue).Count) files." -ForegroundColor Green }
-        foreach ($inputFile in $plan.Inputs) {
-            $cache[$prefix + $inputFile.Relative] = $inputFile.Hash
-        }
-        Write-BuildJson -Path $CachePath -Data $cache
+            # Staging is mutated in place. Invalidate its saved hashes first so an
+            # interrupted build cannot leave a half-compiled tree looking current.
+            if ($previous.Count) { Write-BuildJson -Path $CachePath -Data $cache }
+            if ($Force) {
+                Write-Host 'Cleaning staging for this mod...' -ForegroundColor Yellow
+                foreach ($path in @($TempContent, $TempGame)) {
+                    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+                }
+                $previous = @{}
+            }
+            $queue = Update-BuildStaging -Plan $plan -Previous $previous -Content $TempContent -Game $TempGame
 
-        Write-Host "Step 3/3: Packing VPK..." -ForegroundColor Cyan
+            Write-Host 'Step 2/3: Compiling assets...' -ForegroundColor Cyan
+            Invoke-CompileQueue -Compiler $Compiler -Queue $queue
+            Remove-StaleBuildFiles -Directory $TempGame -Expected $plan.Outputs
+            Assert-BuildOutputs -Plan $plan -Game $TempGame
+            if ($queue) { Write-Host "  Finished compiling $(@($queue).Count) files." -ForegroundColor Green }
+            foreach ($inputFile in $plan.Inputs) {
+                $cache[$prefix + $inputFile.Relative] = $inputFile.Hash
+            }
+            Write-BuildJson -Path $CachePath -Data $cache
+        }
+
+        $packMessage = 'Step 3/3: Packing VPK...'
+        if ($Model) { $packMessage = 'Packing VPK...' }
+        Write-Host $packMessage -ForegroundColor Cyan
         $packStage = Join-Path (Split-Path $OutputVpk) ('.build-' + [guid]::NewGuid().ToString('N'))
         Assert-BuildChildPath -Path $packStage -Parent (Split-Path $OutputVpk)
         New-Item -ItemType Directory -Path $packStage -ErrorAction Stop | Out-Null

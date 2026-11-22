@@ -7,6 +7,7 @@ $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($BuilderPath, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
 . (Join-Path (Split-Path $BuilderPath) 'build_mod_helpers.ps1')
+. (Join-Path (Split-Path $BuilderPath) 'build_model_helpers.ps1')
 
 function Assert-True($Condition, $Message) {
     if (-not $Condition) { throw $Message }
@@ -78,6 +79,52 @@ try {
     Assert-True ($loaded[$key].Fingerprint -eq 'test fingerprint' -and $loaded.Cards -eq 'pak02_dir.vpk') 'Saved addon record did not round-trip'
 } finally {
     Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+}
+
+& {
+    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('model-regression-' + [guid]::NewGuid().ToString('N'))
+    $model = Join-Path $fixture 'mod'
+    $content = Join-Path $fixture 'content'
+    $game = Join-Path $fixture 'game'
+    $sdk13 = Join-Path $fixture 'Reduced_CSDK_13'
+    $sdk12 = Join-Path $fixture 'Reduced_CSDK_12'
+    $uiConfig = Join-Path $fixture 'config.json'
+    function Write-ModelFixture($Path) {
+        [IO.Directory]::CreateDirectory((Split-Path -LiteralPath $Path)) | Out-Null
+        [IO.File]::WriteAllText($Path, 'fixture')
+    }
+    try {
+        $compiler = Join-Path $sdk13 'game/bin/win64/resourcecompiler.exe'
+        $packer = Join-Path $sdk12 'game/bin/win64/CSDKCfgVPK.exe'
+        Write-ModelFixture $compiler
+        Write-ModelFixture (Join-Path $sdk13 'game/citadel/gameinfo.gi')
+        Write-ModelFixture $packer
+        Write-BuildJson -Path $uiConfig -Data @{ CsdkPath = $fixture }
+        $tools = Resolve-ModelBuildTools -CsdkPath $fixture -UiConfigPath $uiConfig
+        Assert-True ($tools.Compiler -eq $compiler -and $tools.Packer -eq $packer) 'Model tool selection did not use the CSDK 13 compiler and the existing packer'
+
+        foreach ($relative in @('models/hero.vmdl', 'models/hero.dmx', 'materials/hero.vmat', 'materials/hero.png')) {
+            Write-ModelFixture (Join-Path $model $relative)
+        }
+        Write-ModelFixture (Join-Path $game 'materials/stale.vtex_c')
+        $compiled = [Collections.Generic.List[string]]::new()
+        function Invoke-NativeCommand($FilePath, $Arguments) {
+            Assert-True ($FilePath -eq $compiler) 'Model compile used the wrong executable'
+            Assert-True (Test-Path -LiteralPath (Join-Path $content 'models/hero.dmx')) 'Raw DMX was not staged'
+            Assert-True (Test-Path -LiteralPath (Join-Path $content 'materials/hero.png')) 'Raw texture was not staged'
+            $relative = $Arguments[1].Substring($content.Length + 1)
+            $compiled.Add((Split-Path -Leaf $relative))
+            Write-ModelFixture (Join-Path $game ($relative + '_c'))
+            Write-ModelFixture (Join-Path $game 'materials/compiler_generated.vtex_c')
+            [pscustomobject]@{ ExitCode = 0; Output = @() }
+        }
+        Invoke-ModelCompile -Source $model -Content $content -Game $game -Compiler $tools.Compiler -WorkingDirectory (Join-Path $sdk13 'game')
+        Assert-True (($compiled -join ',') -eq 'hero.vmat,hero.vmdl') 'Model resources were compiled in the wrong order'
+        Assert-True (Test-Path -LiteralPath (Join-Path $game 'materials/compiler_generated.vtex_c')) 'Generated texture was discarded'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $game 'materials/stale.vtex_c'))) 'Stale texture survived a model rebuild'
+    } finally {
+        Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Filesystem operations below are in-memory mocks: no VPKs are created or changed.
@@ -238,4 +285,4 @@ Add-File $root 'pak03_000.vpk' 900
 $target = Get-AddonBuildTarget -Directory $root -Mod 'Cards' -Registry $script:savedRegistry
 Assert-True ((Split-Path $target.Path -Leaf) -eq 'pak04_dir.vpk') 'Changed shard was treated as owned'
 
-'PASS: mod selection, cancel, flags, VPK replacement/rollback and addon ownership (no compiler or VPK filesystem writes)'
+'PASS: mod selection, model staging, VPK replacement/rollback and addon ownership (no native compiler or VPK filesystem writes)'
