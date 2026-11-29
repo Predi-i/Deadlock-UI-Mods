@@ -1,0 +1,23 @@
+/* Prettified by Source 2 Viewer 20.1.0.0 - https://valveresourceformat.github.io */
+
+.lockon_progress
+{
+	border: 0px;
+	border-radius: 0px;
+	background-image: url("s2r://panorama/images/lash_ult_eyes/eyes.vtex");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	opacity: 0.8;
+}
+
+.stack_is_locked.lockon_progress
+{
+	opacity: 1;
+}
+
+.locking_on .lockon_progress_inner,.stack_is_locked.lockon_progress_inner
+{
+	visibility: collapse;
+}
+

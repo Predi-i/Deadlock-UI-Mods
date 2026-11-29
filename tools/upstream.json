@@ -248,8 +248,20 @@
     {
       "path": "No-Incoming-Damage/panorama/styles/hud_damage_report.css",
       "upstream": "game/citadel/pak01_dir/panorama/styles/hud_damage_report.css",
-      "base": "2d87734ca5663301b9cc293131f64d80cee73d38",
+      "base": "2a1c8eab9ccf60b13a602cce3b1299b4880cc586",
       "mode": "owned"
+    },
+    {
+      "path": "Lets-Take-A-Look-Lash/panorama/styles/base/ability_hud_element_lock_on.css",
+      "upstream": "game/citadel/pak01_dir/panorama/styles/ability_hud_element_lock_on.css",
+      "base": "2a1c8eab9ccf60b13a602cce3b1299b4880cc586",
+      "mode": "copy"
+    },
+    {
+      "path": "Lets-Take-A-Look-Lash/panorama/styles/ability_hud_element_lock_on.css",
+      "upstream": "game/citadel/pak01_dir/panorama/styles/ability_hud_element_lock_on.css",
+      "base": "2a1c8eab9ccf60b13a602cce3b1299b4880cc586",
+      "mode": "extension"
     },
     {
       "path": "Show-Nicknames-Above-Heroes/panorama/styles/unit_status.css",
