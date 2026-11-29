@@ -14,6 +14,11 @@ Native resource synchronization and offline HUD lookup checks are documented in
 
 | Source folder | Mod | What it does |
 | --- | --- | --- |
+| `Lets-Take-A-Look-Lash` | [Let's Take a Look Lash Ult](https://gamebanana.com/mods/743623) | Replaces Lash's ultimate lock-on progress ring with eyes. |
+| `Active-Stats` | [Active Stats](https://gamebanana.com/mods/718536) | Mirrors active hero combat buffs and debuffs beside the crosshair. |
+| `Anti-Toxic-Chat` | [Anti-Toxicity Chat Filter](https://gamebanana.com/mods/714753) | Rewrites in-game chat messages through a Cloudflare Worker before submitting. |
+| `Good-Game-After-Death` | [Auto "Good Game!" On Death](https://gamebanana.com/mods/713505) | Sends a chat line when the player dies. |
+| `Well-Played-On-Kill` | [Auto "Well Played!" On Kill](https://gamebanana.com/mods/708585) | Sends a chat line when landing a kill. |
 | `DL-Arcade-Cloudflare` | [DL Arcade](https://gamebanana.com/mods/699538) | Online mini-games in Deadlock's pause menu: board games, cards, Pixel Battle, Wordle and GeoGuesser. |
 | `Old-Minimap-Player-Icon` | [Old Minimap Player Icon](https://gamebanana.com/mods/684302) | Restores the previous player icon on the minimap. |
 | `Parry-Cooldown` | [Parry Cooldown Timer](https://gamebanana.com/mods/682538) | Displays the parry cooldown. |
@@ -28,7 +33,6 @@ Native resource synchronization and offline HUD lookup checks are documented in
 
 ### Included in this repository, but not published on GameBanana
 
-- `Active-Stats` — mirrors active hero combat buffs and debuffs directly beside the crosshair.
 - [Djinn-Mark-In-TopBar](Djinn-Mark-In-TopBar/README.md) — shows observed Djinn's Mark stacks beneath the matching enemy topbar portrait; included in individual GitHub Releases.
 - [Invite-Everyone-Button](Invite-Everyone-Button/README.md) — adds Invite to Esc, activates eligible playtest invitation cards with bounded parallel requests and closes native result dialogs, with no idle polling.
 - [HUD-Dumper](HUD-Dumper/README.md) — incremental diagnostic HUD captures with label text

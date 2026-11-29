@@ -8,9 +8,13 @@ on:
         required: true
         type: choice
         options:
+          - Active-Stats
+          - Anti-Toxic-Chat
           - Bridge-Buff-Reminder
           - Commend-Everyone-Button
           - DL-Arcade-Cloudflare
+          - Good-Game-After-Death
+          - Lets-Take-A-Look-Lash
           - Match-History-Cards-Redesign
           - No-Incoming-Damage
           - Old-Minimap-Player-Icon
@@ -18,6 +22,7 @@ on:
           - Parry-Cooldown
           - Show-Nicknames-In-TopBar
           - Smaller-Commend-Box
+          - Well-Played-On-Kill
       version:
         description: Override automatic GB version increment (for example 1.1)
         type: string

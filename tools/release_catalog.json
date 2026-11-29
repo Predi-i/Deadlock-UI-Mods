@@ -3,13 +3,13 @@
     "sources": [
       "Active-Stats"
     ],
-    "gamebanana_id": null
+    "gamebanana_id": 718536
   },
   "Anti-Toxic-Chat": {
     "sources": [
       "Anti-Toxic-Chat"
     ],
-    "gamebanana_id": null
+    "gamebanana_id": 714753
   },
   "Bridge-Buff-Reminder": {
     "sources": [
@@ -39,7 +39,13 @@
     "sources": [
       "Good-Game-After-Death"
     ],
-    "gamebanana_id": null
+    "gamebanana_id": 713505
+  },
+  "Lets-Take-A-Look-Lash": {
+    "sources": [
+      "Lets-Take-A-Look-Lash"
+    ],
+    "gamebanana_id": 743623
   },
   "Match-History-Cards-Redesign": {
     "sources": [
@@ -88,6 +94,6 @@
     "sources": [
       "Well-Played-On-Kill"
     ],
-    "gamebanana_id": null
+    "gamebanana_id": 708585
   }
 }
