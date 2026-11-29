@@ -6,6 +6,9 @@
     const valid = panel => !!(panel && panel.IsValid());
     const has = (panel, name) => valid(panel) && panel.BHasClass(name);
     const child = (panel, id) => valid(panel) ? panel.Children().find(node => node.id === id) : null;
+    const isNonCommendableRow = player => has(player, 'IsLocalPlayer') || has(player, 'localplayer') ||
+        has(player, 'botplayer') || has(player, 'TotalsRow');
+    const isButtonClickable = button => valid(button) && button.enabled !== false && button.visible !== false;
     const commendButton = player => {
         if (!valid(player)) return null;
         const container = player.Children().find(panel => has(panel, 'CommendContainer'));
@@ -33,6 +36,8 @@
     let matchId = page.__autoCommendMatchId || '';
     let fresh = !!page.__autoCommendFresh;
     let busy = false;
+    let pendingAckMatch = '';
+    let pendingAckUntil = 0;
     let playAgain = null;
     const getCarousel = () => {
         if (!valid(carousel)) carousel = page.FindChildTraverse('ScreensCarousel');
@@ -57,10 +62,30 @@
         for (const handle of clicks) $.CancelScheduled(handle);
         clicks.clear();
         busy = false;
+        pendingAckMatch = '';
+        pendingAckUntil = 0;
+    }
+    function scoreboardPlayers(currentScreens = screens()) {
+        const screen = currentScreens.find(node => node.id === 'ScoreboardScreen');
+        const scoreboard = child(screen, 'Scoreboard');
+        return valid(scoreboard) ? scoreboard.FindChildrenWithClassTraverse('Player') : [];
+    }
+    function reconcileCompletion(currentScreens = screens()) {
+        if (!matchId || has(page, 'AutoCommendCompleted')) return true;
+        const players = scoreboardPlayers(currentScreens);
+        if (!players.length) return false;
+        const allAcknowledged = players.every(player => isNonCommendableRow(player) ||
+            has(player, 'CommendedPlayer') || !isButtonClickable(commendButton(player)));
+        if (!allAcknowledged) return false;
+        page.AddClass('AutoCommendCompleted');
+        pendingAckMatch = '';
+        pendingAckUntil = 0;
+        return true;
     }
     function sync(currentScreens = screens(), current = selected()) {
         const complete = has(page, 'AutoCommendCompleted');
-        const canCommend = !busy && !complete && has(page, 'CanCommendPlayers');
+        const waitingAck = pendingAckMatch === matchId && Date.now() < pendingAckUntil;
+        const canCommend = !busy && !waitingAck && !complete && has(page, 'CanCommendPlayers');
         for (const screen of currentScreens) {
             for (const button of screen.Children()) {
                 if (!has(button, 'AutoCommendStyle')) continue;
@@ -75,6 +100,7 @@
     function tick() {
         if (stopped || !valid(page)) return;
         const visible = shown();
+        let waitingAck = false;
         if (visible) {
             const currentScreens = screens();
             const current = selected();
@@ -92,33 +118,39 @@
                 page.__autoCommendFresh = fresh;
                 page.RemoveClass('AutoCommendCompleted');
             }
+            if (!busy && pendingAckMatch === matchId && !has(page, 'AutoCommendCompleted')) {
+                reconcileCompletion(currentScreens);
+            }
+            waitingAck = !busy && pendingAckMatch === matchId && Date.now() < pendingAckUntil &&
+                !has(page, 'AutoCommendCompleted');
             sync(currentScreens, current);
-        } else if (busy) cancelClicks();
+        } else if (busy || pendingAckMatch) cancelClicks();
         // Hidden pages do one validity/class check, no descendant searches.
-        job = $.Schedule(visible ? 0.25 : 1, tick);
+        job = $.Schedule(visible ? (waitingAck ? 0.1 : 0.25) : 1, tick);
     }
     function commend() {
         if (stopped || busy || !shown() || !has(page, 'CanCommendPlayers')) return;
-        const screen = child(getCarousel(), 'ScoreboardScreen');
-        const scoreboard = child(screen, 'Scoreboard');
-        const players = valid(scoreboard) ? scoreboard.FindChildrenWithClassTraverse('Player') : [];
-        const targets = players.filter(player => !has(player, 'IsLocalPlayer') &&
-            !has(player, 'CommendedPlayer') && !has(player, 'TotalsRow'))
+        const currentScreens = screens();
+        const players = scoreboardPlayers(currentScreens);
+        const targets = players.filter(player => !isNonCommendableRow(player) && !has(player, 'CommendedPlayer'))
             .map(player => ({ player, button: commendButton(player) }))
-            .filter(({ button }) => valid(button) && button.enabled !== false);
+            .filter(({ button }) => isButtonClickable(button));
         if (!targets.length) {
-            $.Msg('[AutoCommend] No eligible native scoreboard buttons. Open Scoreboard and retry.');
+            if (reconcileCompletion(currentScreens)) sync(currentScreens);
+            else $.Msg('[AutoCommend] No eligible native scoreboard buttons. Open Scoreboard and retry.');
             return;
         }
         busy = true;
         const operationMatch = matchId;
+        pendingAckMatch = '';
+        pendingAckUntil = 0;
         targets.forEach(({ player, button }, index) => {
             const handle = $.Schedule(index * 0.05, () => {
                 clicks.delete(handle);
                 if (stopped || !shown() || matchId !== operationMatch || !valid(button) ||
                     !has(page, 'CanCommendPlayers')) return;
                 if (commendButton(player) === button && !has(player, 'CommendedPlayer') &&
-                    !has(player, 'IsLocalPlayer') && button.enabled !== false) {
+                    !isNonCommendableRow(player) && isButtonClickable(button)) {
                     try {
                         // Confirmed C++-bound activation contract used by
                         // SecondEye build_storage and QOLLOCK panel helpers.
@@ -129,16 +161,17 @@
                 }
                 if (index === targets.length - 1) {
                     busy = false;
-                    // Do not falsely report completion if no native button activated.
-                    const allAcknowledged = players.every(player => has(player, 'IsLocalPlayer') ||
-                        has(player, 'TotalsRow') || has(player, 'CommendedPlayer') || !commendButton(player));
-                    if (allAcknowledged) page.AddClass('AutoCommendCompleted');
+                    pendingAckMatch = operationMatch;
+                    pendingAckUntil = Date.now() + 1500;
+                    // Native CommendedPlayer arrives asynchronously after GC response;
+                    // keep waiting briefly and let tick() finalize once acknowledged.
+                    reconcileCompletion();
                     sync();
                 }
             });
             clicks.add(handle);
         });
-        sync();
+        sync(currentScreens);
     }
     page.__autoCommendController = {
         commend,
