@@ -1,6 +1,5 @@
 // Good Game After Death
 // Auto-sends a chat line when the player dies, detected via the respawn timer.
-// Ported from Well-Played-On-Kill logic.
 
 (() => {
     'use strict';
@@ -8,20 +7,22 @@
     const CONFIG = {
         MESSAGE: 'Good Game!',
 
-        // How often we check for death while in an active match.
+        // Check death every 0.3s while in an active match.
         POLL_RATE: 0.3,
         // Slower poll rate while in hideout/menus or before HUD panels attach.
         POLL_RATE_IDLE: 1.0,
+        // Recheck rare HUD suspension flags (hideout/escape/post-game) at 2 Hz.
+        HUD_CHECK_MS: 500,
 
-        // Console commands that open the ALL chat, tried in order until one produces an ALL target.
-        OPEN_COMMANDS: ['say_chat', 'say_chat_all', 'chat_all'],
+        // Confirmed in DumpSource2/commands.txt (`say_chat` opens ALL chat).
+        OPEN_COMMAND: 'say_chat',
 
         // Delays before each submit attempt, in seconds. First one is next-frame.
         RETRY_DELAYS: [0, 0.016, 0.033, 0.05, 0.1, 0.2],
         // Extra ticks the chat target must stay ready before we submit.
         CONFIRM_TICKS: 1,
 
-        // Refuse to submit unless the chat target really is ALL.
+        // Refuse to submit unless the chat target is ALL.
         REQUIRE_ALL_TARGET: true,
 
         // Cooldown between messages to prevent spam if death logic flakes.
@@ -31,6 +32,8 @@
     };
 
     const IDS = {
+        chat: 'Chat',
+        chatControls: 'ChatControls',
         chatInput: 'ChatInput',
         chatTargetLabel: 'ChatTargetLabel',
     };
@@ -46,14 +49,16 @@
         respawnRoot: null,
         timerPanel: null,
         nextDiscoveryMs: 0,
+        nextHudCheckMs: 0,
+        suspended: false,
+        chat: null,
+        controls: null,
         chatInput: null,
         chatTargetLabel: null,
         sending: false,
         lastAcceptedMs: 0,
         attempt: 0,
         readyStreak: 0,
-        cmdIndex: 0,
-        cmdLocked: false,
         wasDead: false,
     };
 
@@ -64,6 +69,11 @@
 
     function isValid(panel) {
         return !!(panel && (!panel.IsValid || panel.IsValid()));
+    }
+
+    function isDirectChild(panel, parent) {
+        if (!isValid(panel) || !isValid(parent)) return false;
+        try { return panel.GetParent() === parent; } catch (e) { return false; }
     }
 
     function hasClass(panel, className) {
@@ -79,41 +89,17 @@
 
     function findHud() {
         for (let panel = CTX, steps = 0; steps < 12 && isValid(panel); steps++) {
-            if (panel.id === "Hud") return panel;
+            if (panel.id === 'Hud') return panel;
             panel = panel.GetParent();
         }
         return null;
     }
 
-    function getRoot() {
-        let cursor = CTX;
-        let guard = 0;
-        while (cursor && cursor.GetParent && cursor.GetParent() && guard < 50) {
-            cursor = cursor.GetParent();
-            guard += 1;
-        }
-        return cursor || CTX;
-    }
-
     // ---------------------------------------------------------------- instance guard
 
-    function getStore() {
-        try { if (typeof GameUI !== 'undefined' && GameUI.CustomUIConfig) return GameUI.CustomUIConfig(); } catch (e) {}
-        try {
-            const root = getRoot();
-            if (root) {
-                root.__GoodGameFallbackStore = root.__GoodGameFallbackStore || {};
-                return root.__GoodGameFallbackStore;
-            }
-        } catch (e) {}
-        
-        try {
-            globalThis.__GoodGameFallbackStore = globalThis.__GoodGameFallbackStore || {};
-            return globalThis.__GoodGameFallbackStore;
-        } catch (e) { return {}; }
-    }
-
-    const store = getStore();
+    const store = (typeof GameUI !== 'undefined' && GameUI.CustomUIConfig)
+        ? GameUI.CustomUIConfig()
+        : globalThis;
     const previous = store[STORE_KEY];
     const GENERATION = ((previous && previous.generation) || 0) + 1;
     store[STORE_KEY] = { generation: GENERATION };
@@ -126,42 +112,56 @@
 
     // ---------------------------------------------------------------- chat sending
 
+    function resolveHudAndCore() {
+        if (!isValid(State.hud)) {
+            State.hud = findHud();
+            State.core = null;
+            State.deadHud = null;
+            State.respawnRoot = null;
+            State.timerPanel = null;
+            State.chat = null;
+            State.controls = null;
+            State.chatInput = null;
+            State.chatTargetLabel = null;
+        }
+        if (isValid(State.hud) && !isDirectChild(State.core, State.hud)) {
+            State.core = State.hud.Children().find(panel => hasClass(panel, 'HudCore')) || null;
+        }
+        return State.hud;
+    }
+
     function resolveChatPanels() {
-        const hud = findHud();
-        const core = hud?.Children().find(panel => hasClass(panel, "HudCore"));
-        const controls = directChild(directChild(core, "Chat"), "ChatControls");
-        State.chatInput = directChild(controls, IDS.chatInput);
-        State.chatTargetLabel = directChild(controls, IDS.chatTargetLabel);
+        resolveHudAndCore();
+        const core = State.core;
+        if (!core) return false;
+        if (!isDirectChild(State.chat, core)) {
+            State.chat = directChild(core, IDS.chat);
+            State.controls = null;
+            State.chatInput = null;
+            State.chatTargetLabel = null;
+        }
+        if (!isDirectChild(State.controls, State.chat)) {
+            State.controls = directChild(State.chat, IDS.chatControls);
+            State.chatInput = null;
+            State.chatTargetLabel = null;
+        }
+        if (!isDirectChild(State.chatInput, State.controls)) {
+            State.chatInput = directChild(State.controls, IDS.chatInput);
+        }
+        if (!isDirectChild(State.chatTargetLabel, State.controls)) {
+            State.chatTargetLabel = directChild(State.controls, IDS.chatTargetLabel);
+        }
         return !!(State.chatInput && State.chatTargetLabel);
     }
 
     function isAllChatTarget() {
         if (!CONFIG.REQUIRE_ALL_TARGET) return true;
-        if (!isValid(State.chatTargetLabel)) return false;
-
-        let cursor = State.chatTargetLabel;
-        let guard = 0;
-        while (cursor && guard < 20) {
-            if (hasClass(cursor, 'ChatTarget_GameAll')) return true;
-            if (hasClass(cursor, 'ChatTarget_Team') || hasClass(cursor, 'ChatTarget_Party')) return false;
-            try {
-                if (typeof cursor.GetParent === 'function') cursor = cursor.GetParent();
-                else break;
-            } catch (e) { break; }
-            guard += 1;
-        }
-
-        let text = '';
-        try { text = String(State.chatTargetLabel.text || '').trim(); } catch (e) { return false; }
-        if (!text) return false;
-
-        return text === '#citadel_chat_placeholder' || text.indexOf('(ALL)') !== -1 || text.indexOf('[ALL]') !== -1;
+        return hasClass(State.chat, 'ChatTarget_GameAll');
     }
 
     function openChat() {
-        const command = CONFIG.OPEN_COMMANDS[State.cmdIndex];
-        try { $.DispatchEvent('CitadelConCommand', command); } catch (e) {}
-        log('open chat via ' + command);
+        try { $.DispatchEvent('CitadelConCommand', CONFIG.OPEN_COMMAND); } catch (e) {}
+        log('open chat via ' + CONFIG.OPEN_COMMAND);
     }
 
     function closeChat(input) {
@@ -180,8 +180,7 @@
             return;
         }
         closeChat(input);
-        State.cmdLocked = true;
-        log('sent "' + CONFIG.MESSAGE + '" via ' + CONFIG.OPEN_COMMANDS[State.cmdIndex]);
+        log('sent "' + CONFIG.MESSAGE + '" via ' + CONFIG.OPEN_COMMAND);
         State.sending = false;
     }
 
@@ -204,16 +203,7 @@
             return;
         }
 
-        if (!State.cmdLocked && State.cmdIndex < CONFIG.OPEN_COMMANDS.length - 1) {
-            State.cmdIndex += 1;
-            State.attempt = 0;
-            State.readyStreak = 0;
-            openChat();
-            $.Schedule(CONFIG.RETRY_DELAYS[0], trySubmit);
-            return;
-        }
-
-        log('gave up: no usable ALL chat target');
+        log('gave up: chat did not switch to ALL target');
         if (isValid(State.chatInput)) closeChat(State.chatInput);
         State.sending = false;
     }
@@ -247,11 +237,6 @@
         try { return !!(panel && panel.visible !== false); } catch (e) { return false; }
     }
 
-    function isDirectChild(panel, parent) {
-        if (!isValid(panel) || !isValid(parent)) return false;
-        try { return panel.GetParent() === parent; } catch (e) { return false; }
-    }
-
     function isUnderAncestor(panel, ancestor) {
         for (let cur = panel, steps = 0; steps < 8 && isValid(cur); steps++) {
             if (cur === ancestor) return true;
@@ -260,27 +245,25 @@
         return false;
     }
 
-    function resolveHudCached() {
-        if (isValid(State.hud)) return State.hud;
-        State.hud = findHud();
-        return State.hud;
+    function isHudSuspended(hud, now) {
+        if (!isValid(hud)) {
+            State.suspended = true;
+            return true;
+        }
+        if (!State.suspended && now < State.nextHudCheckMs) return false;
+        State.nextHudCheckMs = now + CONFIG.HUD_CHECK_MS;
+        State.suspended = hud.visible === false || hasClass(hud, 'InHideout') ||
+            hasClass(hud, 'HudHiddenPanel') || hasClass(hud, 'ShowEscapeMenu') ||
+            hasClass(hud, 'HudTakeoverEnabled') || hasClass(hud, 'inPostGame') ||
+            hasClass(hud, 'GameStatePostGame');
+        return State.suspended;
     }
 
-    function isHudSuspended(hud) {
-        if (!isValid(hud)) return true;
-        return hud.visible === false || hasClass(hud, 'InHideout') || hasClass(hud, 'HudHiddenPanel') ||
-            hasClass(hud, 'ShowEscapeMenu') || hasClass(hud, 'HudTakeoverEnabled') ||
-            hasClass(hud, 'inPostGame') || hasClass(hud, 'GameStatePostGame');
-    }
-
-    function resolveTimerPanel(hud) {
+    function resolveTimerPanel(hud, now) {
         if (!isDirectChild(State.deadHud, State.core) && !isDirectChild(State.deadHud, hud)) {
-            const now = Date.now();
             if (now < State.nextDiscoveryMs) return null;
             State.nextDiscoveryMs = now + DISCOVERY_RETRY_MS;
-            if (!isDirectChild(State.core, hud)) {
-                State.core = hud?.Children().find(panel => hasClass(panel, 'HudCore')) || null;
-            }
+            resolveHudAndCore();
             State.deadHud = directChild(State.core, 'gameplay_hud_dead') || directChild(hud, 'gameplay_hud_dead');
             State.respawnRoot = null;
             State.timerPanel = null;
@@ -308,8 +291,8 @@
         return State.timerPanel;
     }
 
-    function getRespawnTimerSeconds(hud) {
-        const timerPanel = resolveTimerPanel(hud);
+    function getRespawnTimerSeconds(hud, now) {
+        const timerPanel = resolveTimerPanel(hud, now);
         if (!isValid(timerPanel) || !isPanelVisible(timerPanel) || !timerPanel.visible) return -1;
 
         let text = '';
@@ -330,14 +313,15 @@
             return;
         }
 
-        const hud = resolveHudCached();
-        if (isHudSuspended(hud)) {
+        const now = Date.now();
+        const hud = resolveHudAndCore();
+        if (isHudSuspended(hud, now)) {
             State.wasDead = false;
             $.Schedule(CONFIG.POLL_RATE_IDLE, scan);
             return;
         }
 
-        const timerSeconds = getRespawnTimerSeconds(hud);
+        const timerSeconds = getRespawnTimerSeconds(hud, now);
         const isDead = isFinite(timerSeconds) && timerSeconds > 0;
 
         if (isDead && !State.wasDead) {
