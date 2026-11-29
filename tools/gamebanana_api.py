@@ -81,6 +81,27 @@ class Publisher(GameBananaUploader):
             raise RuntimeError("GameBanana API rejected the operation: " + str(data["_sErrorCode"]))
         return data
 
+    def authenticate(self):
+        self.session.headers.pop("Authorization", None)
+        self.session.cookies.clear()
+        resp = self._request("POST", "https://gamebanana.com/apiv11/Member/Authenticate",
+                             json={"_sUsername": self.username, "_sPassword": self.password})
+        try:
+            data = resp.json()
+        except ValueError:
+            raise RuntimeError("GameBanana authentication returned a non-JSON response") from None
+        if isinstance(data, dict) and data.get("_sErrorCode"):
+            raise RuntimeError("GameBanana authentication rejected: " + str(data["_sErrorCode"]))
+        token = data.get("_sToken") or data.get("token") if isinstance(data, dict) else None
+        if token:
+            self.session.headers["Authorization"] = f"Bearer {token}"
+        self.auth_info = {
+            "keys": sorted(data.keys()) if isinstance(data, dict) else [],
+            "status": data.get("_sStatus") if isinstance(data, dict) else None,
+            "has_token": bool(token),
+            "cookies": sorted(self.session.cookies.keys()),
+        }
+
     def metadata(self):
         return self.api(f"Mod/{self.mod_id}?_csvProperties=_sVersion,_sText,_aCredits,_aPreviewMedia,_sLicense")
 
@@ -356,7 +377,13 @@ def authenticate_publisher(publisher):
         raise RuntimeError("GameBanana authentication was not acknowledged")
     access = publisher.api(f"Mod/{publisher.mod_id}/Config", update=True)
     if not access.get("_aAccess", {}).get("Update_Add"):
-        raise RuntimeError("Authenticated account cannot add updates to this GameBanana submission")
+        ui = publisher.api("Member/UiConfig", update=True)
+        member = ui.get("_aMember") if isinstance(ui, dict) and isinstance(ui.get("_aMember"), dict) else {}
+        raise RuntimeError(
+            "Authenticated account cannot add updates to this GameBanana submission "
+            f"(auth={getattr(publisher, 'auth_info', {})}, logged_in={ui.get('_bIsLoggedIn') if isinstance(ui, dict) else None}, "
+            f"member={member.get('_idRow')})"
+        )
 
 
 def publish(repository, mod, override="", dry_run=False, automatic_css=False, expected_base=None, extra_note="", note_cat="Optimization"):
