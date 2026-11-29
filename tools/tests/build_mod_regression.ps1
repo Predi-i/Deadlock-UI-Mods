@@ -13,7 +13,7 @@ function Assert-True($Condition, $Message) {
     if (-not $Condition) { throw $Message }
 }
 foreach ($name in @('Parse-RunFlags', 'Get-AutoVtexBody', 'Invoke-CompileQueue', 'Get-SubstringEditDistance',
-        'Resolve-ModSelection', 'Read-BuildDestination')) {
+        'Resolve-ModSelection', 'Confirm-ModSelection', 'Read-BuildDestination')) {
     $function = $ast.Find({ param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }.GetNewClosure(), $true)
@@ -40,6 +40,18 @@ foreach ($selection in @('', '99', 'xyzxyz', 'match cards v3')) {
 }
 $parsed = Parse-RunFlags 'match histroy v2 -f'
 Assert-True ($parsed.Force -and (Resolve-ModSelection -Selection $parsed.Command -Names $mods) -eq $v2) 'Fuzzy selection lost the force flag'
+
+& {
+    $replies = [System.Collections.Generic.Queue[string]]::new()
+    foreach ($reply in @('n', '', 'y', 'YES')) { $replies.Enqueue($reply) }
+    function Read-Host { $replies.Dequeue() }
+    Assert-True (Confirm-ModSelection -Selection '3' -ResolvedName $v2) 'Numeric selection should not prompt'
+    Assert-True ($replies.Count -eq 4) 'Numeric selection consumed confirmation reply'
+    Assert-True (-not (Confirm-ModSelection -Selection "3'" -ResolvedName $v2)) 'Typo selection was not cancelled on n'
+    Assert-True (-not (Confirm-ModSelection -Selection 'lash' -ResolvedName $v2)) 'Empty reply did not cancel text selection'
+    Assert-True (Confirm-ModSelection -Selection 'lash' -ResolvedName $v2) 'y did not confirm text selection'
+    Assert-True (Confirm-ModSelection -Selection 'lash' -ResolvedName $v2) 'YES did not confirm text selection'
+}
 
 & {
     $ScriptDir = Split-Path $BuilderPath

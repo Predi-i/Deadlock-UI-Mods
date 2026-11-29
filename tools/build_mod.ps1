@@ -333,6 +333,15 @@ function Resolve-ModSelection {
     return $bestNames
 }
 
+function Confirm-ModSelection {
+    param([string]$Selection, [string]$ResolvedName)
+
+    if ($Selection -match '^\+?\d+$') { return $true }
+    $reply = Read-Host "Matched '$Selection' -> '$ResolvedName'. Confirm? (y/n)"
+    $normalized = if ($null -eq $reply) { '' } else { $reply.Trim().ToLowerInvariant() }
+    return $normalized -in @('y', 'yes')
+}
+
 function Read-BuildDestination {
     param([string]$ModName)
 
@@ -617,6 +626,10 @@ while ($true) {
                 default {
                     $matchingNames = @(Resolve-ModSelection -Selection $selection -Names $folders.Name)
                     if ($matchingNames.Count -eq 1) {
+                        if (-not (Confirm-ModSelection -Selection $selection -ResolvedName $matchingNames[0])) {
+                            Write-Host 'Selection cancelled. Enter a mod name or number.' -ForegroundColor Yellow
+                            continue
+                        }
                         $SelectedMod = $matchingNames[0]
                         $validSelection = $true
                         Write-Host "Selected: $SelectedMod" -ForegroundColor Green
