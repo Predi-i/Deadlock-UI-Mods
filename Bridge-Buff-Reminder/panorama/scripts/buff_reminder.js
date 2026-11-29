@@ -15,33 +15,25 @@
     var State = {
         rootPanel: null,
         clockPanel: null,
+        clockGroup: null,
+        topBar: null,
+        hudCore: null,
         lastAlertTime: -1
     };
+    let lastClockText;
+    let lastClockSeconds = null;
 
     function isValidPanel(panel) {
         return !!(panel && panel.IsValid && panel.IsValid());
     }
 
     function getRoot() {
-        var top = CTX;
-        var guard = 0;
+        // base_hud.xml loads this script on the HUD's window owner.
+        return CTX.id === "Hud" ? CTX : CTX.FindChild("Hud");
+    }
 
-        if (isValidPanel(State.rootPanel)) {
-            return State.rootPanel;
-        }
-
-        while (top && top.GetParent && top.GetParent() && guard < 50) {
-            top = top.GetParent();
-            guard++;
-        }
-
-        if (!top) {
-            State.rootPanel = null;
-            return null;
-        }
-
-        State.rootPanel = $.ModHudLookup.find("Hud") || top;
-        return State.rootPanel;
+    function belongsTo(panel, owner) {
+        return isValidPanel(panel) && isValidPanel(owner) && panel.GetParent() === owner;
     }
 
     function isModeIgnored(root) {
@@ -54,20 +46,30 @@
     }
 
     function getCurrentTime(root) {
-        if (!root) return null;
-
-        if (!isValidPanel(State.clockPanel)) {
-            State.clockPanel = $.ModHudLookup.find("GameTime");
-            if (!State.clockPanel) return null;
+        if (!isValidPanel(root)) return null;
+        if (!belongsTo(State.hudCore, root) || !belongsTo(State.topBar, State.hudCore) ||
+            !belongsTo(State.clockGroup, State.topBar) || !belongsTo(State.clockPanel, State.clockGroup)) {
+            State.hudCore = root.Children().find(panel => panel.BHasClass("HudCore"));
+            State.topBar = State.hudCore?.FindChild("TopBar");
+            State.clockGroup = State.topBar?.Children().find(panel => panel.BHasClass("GameClock"));
+            State.clockPanel = State.clockGroup?.FindChild("GameTime");
+            if (!isValidPanel(State.clockPanel)) return null;
         }
 
         var text = State.clockPanel.text;
         if (!text) return null;
+        if (text !== lastClockText) {
+            lastClockSeconds = parseClock(text);
+            lastClockText = text;
+        }
+        return lastClockSeconds;
+    }
 
-        var parts = text.split(':');
-        var isNegative = text.charAt(0) === '-';
+    function parseClock(text) {
+        const parts = text.split(':');
+        const isNegative = text.charAt(0) === '-';
 
-        var hours = 0, mins = 0, secs = 0;
+        let hours = 0, mins, secs;
 
         if (parts.length === 3) {
             hours = Math.abs(parseInt(parts[0], 10));
@@ -82,14 +84,18 @@
 
         if (isNaN(hours) || isNaN(mins) || isNaN(secs)) return null;
 
-        var totalSeconds = (hours * 3600) + (mins * 60) + secs;
+        const totalSeconds = (hours * 3600) + (mins * 60) + secs;
         return isNegative ? -totalSeconds : totalSeconds;
     }
 
     function loop() {
         if (!CTX || !CTX.IsValid()) return;
 
-        var root = getRoot();
+        const root = getRoot();
+        if (root !== State.rootPanel) {
+            State.rootPanel = root;
+            State.lastAlertTime = -1;
+        }
 
         if (isModeIgnored(root)) {
             State.lastAlertTime = -1;

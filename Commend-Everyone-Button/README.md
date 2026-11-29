@@ -8,7 +8,8 @@ pending clicks. A different MatchID cancels pending clicks and clears match stat
 
 Native `CommendPlayerButton` targets are resolved under
 `ScreensCarousel/ScoreboardScreen/Scoreboard/.Player`, including the dynamically
-created team rows. The old PlayerActionContainer no longer owns these buttons.
+created team rows. The current layout puts the button inside `.CommendContainer`.
+Earlier layouts put it directly under `.Player`.
 Local, already commended and totals rows are skipped. Clicks remain confined to
 the current visible post-game page and are cancelled when it closes. Native
 `CommendedPlayer` state is the acknowledgement; dispatch alone never marks success.

@@ -8,7 +8,6 @@ no upstream counterpart and do not belong in this manifest.
 ```text
 python tools/update_mods.py --game-root <GameTracking-checkout> --check
 python tools/update_mods.py --game-root <GameTracking-checkout>
-python tools/sync_hud_lookup.py
 ```
 
 The updater reads committed upstream blobs and normalizes the Viewer's compiled
@@ -17,6 +16,8 @@ native/mod edits, ambiguous anchors, moved/deleted nodes and changed mod inserti
 contexts. Clean source merges still require client verification. Base CSS copies
 are refreshed verbatim. CSS `extension` entries retain their local rules and
 inherit updates through a verified, separately tracked native base import.
+The original stylesheet path is an import-only wrapper. Import the matching
+local `base/` stylesheet and then the component rules under `features/`.
 Changes to fully `owned` replacements require manual review; acknowledge a
 reviewed file with `--revision <reviewed-commit> --accept-review <mod-path>`.
 
@@ -200,7 +201,7 @@ CI uses the same FFmpeg MP3-to-PCM-WAV converter as the local builder before
 sound compilation; the Windows release workflow installs FFmpeg if needed.
 CI prepares PNG/TGA descriptors using the existing local builder's format,
 compiles supported sound/image and XML/CSS/JS resources, and stages supported
-precompiled resources/fonts. HTML/JSON/TXT do not become game assets automatically.
+precompiled resources and TTF/OTF fonts. HTML/JSON/TXT do not become game assets automatically.
 CI packs with pinned [ValvePython vpk 1.4.0](https://github.com/ValvePython/vpk),
 uses unique content/game staging trees, and verifies package paths, checksums and
 bytes against compiler output before publication. Source-only checks run with
@@ -208,28 +209,38 @@ bytes against compiler output before publication. Source-only checks run with
 VPK filesystem tests. The maintainer performs compilation/repacking and client
 verification; agents must not dispatch these publication workflows as a test.
 
+The source gate runs the shared suite in `tests/panorama/` and checks tracked
+and new non-ignored `<mod>/panorama/styles/**/*.css` files. It checks stylesheet
+delimiters, repeated `:not()` on a selector component, the UTF-8 selector-list
+budget and the native import wrapper contract. The manifest identifies native
+extensions, intentional full replacements and source-merged stylesheets.
+Existing native XML includes keep pointing at the wrapper's original resource
+path.
+
+Run `node --test tests/panorama/*.test.cjs` for the portable fixtures. These
+files and `tools/panorama/` mirror the QOLLOCK originals so this checkout and
+its CI can run independently. The fixtures also cover layout script include
+order and stylesheet source routing. For local stylesheet investigations, run
+`node ../tools/panorama/trace_style_sources.cjs .Selector --json` from the mod's
+directory. Feature regressions belong in the target mod's test suite. Add new
+behavior tests there and run them through the source gate where applicable.
+
 ## HUD lookup maintenance
 
-`hud_lookup.js` is the canonical source for standalone mod copies. Change it here
-and run `sync_hud_lookup.py`; every mod packages its own copy. Routes come from
-native XML and the maintainer's complete October 1 Panorama Debugger tree.
-They descend through direct children, with small scoped traversals only where
-anonymous native wrappers have no stable ID. Missing scopes never fall back to
-searching the whole HUD. Valid panel handles are cached and replaced after deletion.
-The BuffModifiers route deliberately retains the first native center-modifier
-branch selected by the previous whole-HUD depth-first lookup.
+Each standalone feature resolves its own native panel sources in its active
+script context. The routes follow current extracted XML and captured Debugger
+ownership. Revalidate cached handles against their current parent, and keep a
+descendant lookup inside the verified component when the native layout creates
+anonymous wrappers. Parry uses the center-modifier branch so health and aura
+copies of BuffModifiers cannot change its source.
 
 ```text
-python -m unittest discover -s tools/tests -v
 node tools/tests/runtime_regressions.cjs
 node tools/audit_hud_lookups.cjs <full-capture.json> [baseline-git-ref]
 ```
 
-The capture audit verifies the target identity of each optimized route against
-the captured depth-first lookup, including duplicate IDs, and exercises Active
-Stats with native value-label fixtures. It also checks cache replacement, class-
-and event-driven scoreboard transitions, and reload cleanup. Its equivalent
-unscoped benchmark is a stress comparison of the same lookups, not the previous
-mods' actual per-frame workload. An optional baseline ref runs the old Active
-Stats script separately. Counts describe the model's traversal work, not FPS,
-native CPU time, valid healthbar rendering, or panels absent from another state.
+The runtime regressions load the standalone scripts against their owned native
+branches and exercise source replacement. The capture audit exercises Active
+Stats with native value labels, scoreboard transitions and reload cleanup.
+Supply a baseline ref to run the old Active Stats script on the same capture.
+Its operation counters describe modeled work.

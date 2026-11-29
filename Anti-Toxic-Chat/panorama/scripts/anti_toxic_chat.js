@@ -21,7 +21,6 @@
     };
 
     const IDS = {
-        chat: 'Chat',
         chatInput: 'ChatInput',
         chatTargetLabel: 'ChatTargetLabel',
         htmlPanel: 'AntiToxic_HTMLBridge',
@@ -44,12 +43,10 @@
         try { return panel.BHasClass(className); } catch (e) { return false; }
     }
 
-    function findChild(root, id) {
-        if (!isValid(root) || typeof root.FindChildTraverse !== 'function') return null;
-        try {
-            const found = $.ModHudLookup.find(id);
-            return isValid(found) ? found : null;
-        } catch (e) { return null; }
+    function directChild(parent, id) {
+        if (!isValid(parent)) return null;
+        const child = parent.FindChild(id);
+        return isValid(child) ? child : null;
     }
 
     function getRoot() {
@@ -106,16 +103,11 @@
     };
 
     function resolvePanels() {
-        const root = getRoot();
-        if (!isValid(State.chatRoot)) {
-            State.chatRoot = findChild(root, IDS.chat) || CTX;
-        }
-        if (!isValid(State.chatInput)) {
-            State.chatInput = findChild(root, IDS.chatInput) || findChild(CTX, IDS.chatInput);
-        }
-        if (!isValid(State.chatTargetLabel)) {
-            State.chatTargetLabel = findChild(root, IDS.chatTargetLabel) || findChild(CTX, IDS.chatTargetLabel);
-        }
+        // This script is included by the native Chat component itself.
+        State.chatRoot = isValid(CTX) ? CTX : null;
+        const controls = directChild(CTX, "ChatControls");
+        State.chatInput = directChild(controls, IDS.chatInput);
+        State.chatTargetLabel = directChild(controls, IDS.chatTargetLabel);
         return !!(State.chatInput && State.chatTargetLabel);
     }
 

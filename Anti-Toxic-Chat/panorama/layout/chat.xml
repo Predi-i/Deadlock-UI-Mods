@@ -4,7 +4,6 @@
 		<include src="s2r://panorama/styles/chat.vcss_c" />
 	</styles>
 	<scripts>
-		<include src="s2r://panorama/scripts/hud_lookup.vjs_c" />
 		<include src="s2r://panorama/scripts/anti_toxic_chat.vjs_c" />
 	</scripts>
 	<snippets>

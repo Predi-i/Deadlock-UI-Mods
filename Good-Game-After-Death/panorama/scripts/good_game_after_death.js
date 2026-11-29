@@ -62,12 +62,18 @@
         try { return panel.BHasClass(className); } catch (e) { return false; }
     }
 
-    function findChild(root, id) {
-        if (!isValid(root) || typeof root.FindChildTraverse !== 'function') return null;
-        try {
-            const found = $.ModHudLookup.find(id);
-            return isValid(found) ? found : null;
-        } catch (e) { return null; }
+    function directChild(parent, id) {
+        if (!isValid(parent)) return null;
+        const child = parent.FindChild(id);
+        return isValid(child) ? child : null;
+    }
+
+    function findHud() {
+        for (let panel = CTX, steps = 0; steps < 12 && isValid(panel); steps++) {
+            if (panel.id === "Hud") return panel;
+            panel = panel.GetParent();
+        }
+        return null;
     }
 
     function getRoot() {
@@ -112,10 +118,11 @@
     // ---------------------------------------------------------------- chat sending
 
     function resolveChatPanels() {
-        if (isValid(State.chatInput) && isValid(State.chatTargetLabel)) return true;
-        const root = getRoot();
-        State.chatInput = findChild(root, IDS.chatInput);
-        State.chatTargetLabel = findChild(root, IDS.chatTargetLabel);
+        const hud = findHud();
+        const core = hud?.Children().find(panel => hasClass(panel, "HudCore"));
+        const controls = directChild(directChild(core, "Chat"), "ChatControls");
+        State.chatInput = directChild(controls, IDS.chatInput);
+        State.chatTargetLabel = directChild(controls, IDS.chatTargetLabel);
         return !!(State.chatInput && State.chatTargetLabel);
     }
 
@@ -235,9 +242,9 @@
         if (!isValid(root)) return -1;
         let timerPanel = null;
         
-        let localRespawnRoot = null;
-        try { localRespawnRoot = $.ModHudLookup.find("respawn_timer"); } catch (e) {}
-        
+        const deadHud = directChild(findHud(), "gameplay_hud_dead");
+        const localRespawnRoot = directChild(deadHud, "respawn_timer");
+
         if (localRespawnRoot && localRespawnRoot.FindChildrenWithClassTraverse) {
             let localLabels = [];
             try { localLabels = localRespawnRoot.FindChildrenWithClassTraverse("respawn_number") || []; } catch (e) {}

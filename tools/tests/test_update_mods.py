@@ -33,11 +33,13 @@ class UpdaterTests(unittest.TestCase):
             (content / "custom.vtex").write_text('"m_algorithm" "string" "LegacyProcessor"')
             (content / "bridge.html").write_text('<html>bridge</html>')
             (content / "font.ttf").write_bytes(b"font fixture")
+            (content / "font.otf").write_bytes(b"OpenType fixture")
             assets.prepare(content, game)
             self.assertIn('"image.png"', (content / "image.vtex").read_text())
             self.assertEqual((content / "custom.vtex").read_text(), '"m_algorithm" "string" ""')
             self.assertFalse((game / "bridge.html").exists())
             self.assertEqual((game / "font.ttf").read_bytes(), b"font fixture")
+            self.assertEqual((game / "font.otf").read_bytes(), b"OpenType fixture")
 
     def test_nonoverlapping_edits_and_conflict(self):
         middle = "\n".join(str(i) for i in range(10)) + "\n"

@@ -1,0 +1,22 @@
+<root>
+    <styles>
+        <include src="s2r://panorama/styles/citadel_base_styles.vcss" />
+        <include src="s2r://panorama/styles/citadel_match_history_block_shared.vcss" />
+        <include src="s2r://panorama/styles/match_cards_v2.vcss" />
+    </styles>
+    <scripts>
+        <include src="s2r://panorama/scripts/match_cards_v2.vjs" />
+    </scripts>
+    <CitadelMatchHistoryBlockSmall class="matchBlock MCV2Card MCV2Mini">
+        <Label id="MCV2HeroID" text="{d:hero_id}" />
+        <Panel id="MCV2CardBg" class="cardBg MCV2Layer" hittest="false" />
+        <Image id="MCV2HeroArt" class="MCV2Layer" scaling="stretch-to-fit-preserve-aspect" hittest="false" />
+        <Panel class="resultArea MCV2Area">
+            <Label class="resultWin MCV2Text" text="WIN" />
+            <Label class="resultLoss MCV2Text" text="LOSS" />
+            <Label class="resultNS MCV2Text" text="NS" />
+        </Panel>
+        <CitadelHeroImage id="HeroImage" class="heroImg" />
+        <Panel id="Overlay"><Panel class="viewDetails"><Panel class="arrowIcon" /></Panel></Panel>
+    </CitadelMatchHistoryBlockSmall>
+</root>

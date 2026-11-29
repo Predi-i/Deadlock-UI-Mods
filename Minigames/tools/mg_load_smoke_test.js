@@ -24,6 +24,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { parseLayoutScriptSource } = require("../../tools/panorama/layout_scripts.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const SCRIPTS = path.join(ROOT, "panorama", "scripts");
@@ -88,17 +89,10 @@ function makeFake$() {
     return $;
 }
 
-// The real load order from panorama/layout/base_hud.xml.
-const ORDER = [
-    "rules/ttt.js", "rules/checkers.js", "rules/chess.js",
-    "rules/connectfour.js", "rules/durak.js", "rules/poker.js",
-    "mg_wordle_words.generated.js", "mg_pixelbattle_palette.generated.js",
-    "mg_geoguesser_cities.generated.js", "mg_geo_credits.generated.js",
-    "mg_sound.js", "mg_net.js", "mg_games.js",
-    "mg_checkers.js", "mg_ttt.js", "mg_chess.js", "mg_connectfour.js",
-    "mg_durak.js", "mg_poker.js", "mg_wordle.js", "mg_pixelbattle.js",
-    "mg_geoguesser.js", "mg_ui.js",
-];
+const layoutPath = path.join(ROOT, "panorama", "layout", "base_hud.xml");
+const { scripts } = parseLayoutScriptSource(fs.readFileSync(layoutPath, "utf8"), layoutPath,
+    { root: ROOT, requireScripts: true });
+const ORDER = scripts.map(script => path.relative(SCRIPTS, script.absPath));
 
 console.log("\n=== every shipped script must EVALUATE without throwing ===\n");
 

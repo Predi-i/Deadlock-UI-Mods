@@ -66,32 +66,6 @@ class Panel {
 const metrics = () => ({ scans, visitedPanels: visits, wholeHudScans: broad, childReads, directCalls, directVisitedPanels, directMisses });
 const reset = () => { scans = visits = broad = childReads = directCalls = directVisitedPanels = directMisses = 0; };
 const load = (file, context) => vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), context, {filename: file});
-const tree = new Panel(capture.domTree);
-const hud = tree.FindChildTraverse('Hud');
-assert.ok(hud);
-const context = vm.createContext({$: {GetContextPanel: () => tree}});
-load('tools/hud_lookup.js', context);
-const ids = ['GameTime', 'Chat', 'ChatInput', 'ChatTargetLabel', 'damageImpactInfo', 'respawn_timer',
-    'StatsAndModsContainer', 'BuffModifiers', 'gun_data', 'slot_signature_3', 'hud_minimap', 'minimap_container',
-    'EscapeMenu', 'EscapeBackground', 'Menu', 'SubOptions', 'CitadelPartyContainer'];
-const expected = new Map(ids.map(id => [id, tree.FindChildTraverse(id)]));
-reset();
-for (let tick = 0; tick < 60; tick++) {
-    for (const id of ids) {
-        assert.ok(expected.get(id), `capture has no ${id}`);
-        assert.equal(context.$.ModHudLookup.find(id), expected.get(id), `scope selected a different ${id}`);
-    }
-}
-const scoped = metrics();
-assert.equal(scoped.wholeHudScans, 0);
-const old = expected.get('gun_data');
-old.DeleteAsync();
-const replacement = old.parent.add(new Panel({id: 'gun_data'}));
-assert.equal(context.$.ModHudLookup.find('gun_data'), replacement, 'destroyed cache entry must resolve its replacement');
-reset();
-for (let tick = 0; tick < 60; tick++) for (const id of ids) tree.FindChildTraverse(id);
-const unscoped = metrics();
-
 function activeStats(sourceCode, initialHidden = false) {
     const root = new Panel(capture.domTree);
     const source = root.FindChildTraverse('hudActivePlayerStats');
@@ -226,7 +200,6 @@ assert.equal(current.root.FindChildTraverse('ActiveStatsRow_fireRate_val').text,
 const hiddenStart = activeStats(currentCode, true);
 assert.equal(hiddenStart.root.FindChildTraverse('ActiveStatsCrosshairOverlay'), null, 'hidden startup must not create overlay');
 console.log(JSON.stringify({capture: capture.timestampUtc, panels: capture.summary.totalPanels,
-    scopedHud: scoped, equivalentUnscoped: unscoped,
     activeStatsBefore: oldStats ? {...oldStats.measured, displayedFireRate: oldStats.shown} : null,
     activeStatsAfter: {...current.measured, displayedFireRate: current.shown}}, null, 2));
-console.log('PASS: scoped paths preserve captured targets; replacement, Active Stats values, scoreboard and reload. Offline traversal counts only.');
+console.log('PASS: Active Stats values, replacement, scoreboard and reload. Offline traversal counts only.');

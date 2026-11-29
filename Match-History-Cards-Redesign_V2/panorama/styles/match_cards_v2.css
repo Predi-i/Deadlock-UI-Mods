@@ -1,0 +1,473 @@
+.MCV2Card {
+    flow-children: none;
+    padding: 0px;
+    border: 0px solid transparent;
+    border-radius: 0px;
+    overflow: clip clip;
+    opacity: 1;
+    background-color: transparent;
+}
+
+.MCV2Large {
+    width: 275px;
+    min-width: 275px;
+    height: 136px;
+    min-height: 136px;
+    margin-right: 10px;
+}
+
+.MCV2Mini {
+    width: 60px;
+    min-width: 60px;
+    height: 132px;
+    min-height: 132px;
+    margin: 0px 5px;
+    vertical-align: center;
+}
+
+.MCV2Card #MCV2HeroID {
+    opacity: 0;
+    width: 0px;
+    height: 0px;
+    ignore-parent-flow: true;
+}
+
+.MCV2Card .MCV2Layer {
+    width: 100%;
+    height: 100%;
+    ignore-parent-flow: true;
+}
+
+.MCV2Card #MCV2CardBg {
+    z-index: 0;
+}
+
+.MCV2Card #MCV2HeroArt,
+.MCV2Card #MCV2HeroLogo {
+    visibility: collapse;
+    z-index: 1;
+}
+
+.MCV2Card.MCV2HasArt #MCV2HeroArt,
+.MCV2Card.MCV2HasArt #MCV2HeroLogo {
+    visibility: visible;
+}
+
+.MCV2Card #MCV2HeroLogo {
+    z-index: 2;
+}
+
+.MCV2Card .resultPlank,
+.MCV2Card .modeTimePlank,
+.MCV2Card .scorePlank {
+    z-index: 3;
+}
+
+.MCV2Card #MCV2CardBg,
+.MCV2Card .resultPlank,
+.MCV2Card .modeTimePlank,
+.MCV2Card .scorePlank {
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
+}
+
+.MCV2Large #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_bg.vtex");
+}
+
+.MCV2Large.win #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/win_bg.vtex");
+}
+
+.MCV2Large.loss #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/loss_bg.vtex");
+}
+
+.MCV2Large.not_scored #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_bg.vtex");
+}
+
+.MCV2Large #MCV2ResultPlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_plank.vtex");
+}
+
+.MCV2Large.win #MCV2ResultPlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/win_plank.vtex");
+}
+
+.MCV2Large.loss #MCV2ResultPlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/loss_plank.vtex");
+}
+
+.MCV2Large.not_scored #MCV2ResultPlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_plank.vtex");
+}
+
+.MCV2Large #MCV2ModeTimePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_mode_time.vtex");
+}
+
+.MCV2Large.win #MCV2ModeTimePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/win_mode_time.vtex");
+}
+
+.MCV2Large.loss #MCV2ModeTimePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/loss_mode_time.vtex");
+}
+
+.MCV2Large.not_scored #MCV2ModeTimePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_mode_time.vtex");
+}
+
+.MCV2Large #MCV2ScorePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/count_souls.vtex");
+}
+
+.MCV2Large.GameModeBrawl #MCV2ScorePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/count_ns_street.vtex");
+}
+
+.MCV2Large.GameModeBrawl.win #MCV2ScorePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/count_win_street.vtex");
+}
+
+.MCV2Large.GameModeBrawl.loss #MCV2ScorePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/count_loss_street.vtex");
+}
+
+.MCV2Large.GameModeBrawl.not_scored #MCV2ScorePlank {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/count_ns_street.vtex");
+}
+
+.MCV2Mini #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_mini.vtex");
+}
+
+.MCV2Mini.win #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/win_mini.vtex");
+}
+
+.MCV2Mini.loss #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/loss_mini.vtex");
+}
+
+.MCV2Mini.not_scored #MCV2CardBg {
+    background-image: url("s2r://panorama/images/match_cards_v2/ui/ns_mini.vtex");
+}
+
+.MCV2Card .MCV2Area {
+    flow-children: none;
+    overflow: noclip noclip;
+    z-index: 4;
+    ignore-parent-flow: true;
+}
+
+.MCV2Large .resultArea {
+    width: 74px;
+    height: 14px;
+    margin-left: 42.0px;
+    margin-top: 13.0px;
+}
+
+.MCV2Large.win .resultArea {
+    margin-left: 43.0px;
+}
+
+.MCV2Large .modeArea {
+    width: 78.5px;
+    height: 14px;
+    margin-left: 10.5px;
+    margin-bottom: 30px;
+    vertical-align: bottom;
+}
+
+.MCV2Large .durationArea,
+.MCV2Large #BrawlAvg {
+    width: 55.5px;
+    height: 14px;
+    margin-left: 90.0px;
+    margin-bottom: 29px;
+    vertical-align: bottom;
+}
+
+.MCV2Large .dateArea {
+    width: 135px;
+    height: 11.5px;
+    margin-left: 11.0px;
+    margin-bottom: 13.5px;
+    vertical-align: bottom;
+}
+
+.MCV2Large .scoreArea,
+.MCV2Large #brawl_score,
+.MCV2Large .networthArea {
+    width: 63.5px;
+    height: 23.5px;
+    margin-right: 13.5px;
+    margin-bottom: 12.0px;
+    margin-top: 0px;
+    horizontal-align: right;
+    vertical-align: bottom;
+    flow-children: none;
+}
+
+.MCV2Mini .resultArea {
+    width: 60px;
+    height: 18.5px;
+    margin-top: 22.5px;
+    padding: 0px;
+}
+
+.MCV2Card .MCV2Text,
+.MCV2Large #BrawlAvg .MCV2Text,
+.MCV2Large #brawl_score .MCV2Text,
+.MCV2Large .gameNetworth {
+    width: fit-children;
+    height: fit-children;
+    max-width: 100%;
+    margin: 0px;
+    padding: 0px;
+    horizontal-align: center;
+    vertical-align: center;
+    text-align: center;
+    text-overflow: clip;
+    white-space: nowrap;
+    font-family: RadianceCards;
+    font-weight: bold;
+    font-size: 11px;
+    color: #2A2A2A;
+    opacity: 1;
+    text-shadow: none;
+}
+
+.MCV2Card .resultWin,
+.MCV2Card .resultLoss {
+    visibility: collapse;
+}
+
+.MCV2Card.win .resultWin,
+.MCV2Card.loss .resultLoss {
+    visibility: visible;
+}
+
+.MCV2Card.win .resultNS,
+.MCV2Card.loss .resultNS {
+    visibility: collapse;
+}
+
+.MCV2Card.not_scored .resultWin,
+.MCV2Card.not_scored .resultLoss {
+    visibility: collapse;
+}
+
+.MCV2Card.not_scored .resultNS {
+    visibility: visible;
+}
+
+.MCV2Large.win .resultArea .MCV2Text,
+.MCV2Large.win .modeArea .MCV2Text {
+    color: #15412F;
+}
+
+.MCV2Large.loss .resultArea .MCV2Text,
+.MCV2Large.loss .modeArea .MCV2Text {
+    color: #411516;
+}
+
+.MCV2Large.not_scored .resultArea .MCV2Text,
+.MCV2Large.not_scored .modeArea .MCV2Text {
+    color: #2A2A2A;
+}
+
+.MCV2Large .modeArea .MCV2Text {
+    font-size: 10.5px;
+}
+
+.MCV2Large .durationArea .MCV2Text,
+.MCV2Large #BrawlAvg .MCV2Text {
+    font-weight: bold;
+    color: #848484;
+}
+
+.MCV2Large.win .durationArea .MCV2Text,
+.MCV2Large.win #BrawlAvg .MCV2Text {
+    color: #63E4A1;
+}
+
+.MCV2Large.loss .durationArea .MCV2Text,
+.MCV2Large.loss #BrawlAvg .MCV2Text {
+    color: #DE3336;
+}
+
+.MCV2Large.not_scored .durationArea .MCV2Text,
+.MCV2Large.not_scored #BrawlAvg .MCV2Text {
+    color: #848484;
+}
+
+.MCV2Large .dateArea .MCV2Text {
+    color: #848484;
+    font-family: RadianceCards;
+    font-weight: bold;
+    font-size: 11px;
+}
+
+.MCV2Large.win .dateArea .MCV2Text {
+    color: #5E8479;
+}
+
+.MCV2Large.loss .dateArea .MCV2Text {
+    color: #845E5E;
+}
+
+.MCV2Large.not_scored .dateArea .MCV2Text {
+    color: #848484;
+}
+
+.MCV2Large .scoreArea .MCV2Text,
+.MCV2Large #brawl_score .MCV2Text,
+.MCV2Large .gameNetworth {
+    font-family: oracle;
+    font-weight: semi-bold;
+    font-size: 22px;
+    color: #163629;
+    transform: translateX(2px);
+}
+
+.MCV2Large.GameModeBrawl #brawl_score .MCV2Text {
+    color: #2A2A2A;
+}
+
+.MCV2Large.GameModeBrawl.win #brawl_score .MCV2Text {
+    color: #15412F;
+}
+
+.MCV2Large.GameModeBrawl.loss #brawl_score .MCV2Text {
+    color: #411516;
+}
+
+.MCV2Large.GameModeBrawl.not_scored #brawl_score .MCV2Text {
+    color: #2A2A2A;
+}
+
+.MCV2Mini .MCV2Text {
+    font-family: RadianceCards;
+    font-weight: bold;
+    font-size: 19px;
+    vertical-align: top;
+    letter-spacing: 1.0px;
+    color: #848484;
+}
+
+.MCV2Mini.win .MCV2Text {
+    color: #5FD58D;
+}
+
+.MCV2Mini.loss .MCV2Text {
+    color: #DE3336;
+}
+
+.MCV2Mini.not_scored .MCV2Text {
+    color: #848484;
+}
+
+.MCV2Mini .resultArea .resultWin,
+.MCV2Mini .resultWin {
+    transform: translateX(2px);
+}
+
+.MCV2Large #BrawlAvg,
+.MCV2Large #brawl_score {
+    visibility: collapse;
+    margin-top: 0px;
+    flow-children: none;
+}
+
+.MCV2Large.GameModeBrawl #BrawlAvg,
+.MCV2Large.GameModeBrawl #brawl_score {
+    visibility: visible;
+}
+
+.MCV2Large.GameModeBrawl .gameDuration,
+.MCV2Large.GameModeBrawl .networthArea {
+    visibility: collapse;
+}
+
+.MCV2Large .gameNetworth {
+    ignore-parent-flow: false;
+}
+
+.MCV2Large #BrawlAvg .MCV2Text {
+    text-transform: none;
+}
+
+.MCV2Card .heroImg {
+    opacity: 1;
+    width: 48px;
+    height: 100%;
+    horizontal-align: right;
+    vertical-align: bottom;
+}
+
+.MCV2Card.MCV2HasArt #HeroImage {
+    visibility: collapse;
+}
+
+.MCV2Large .heroName {
+    width: 125px;
+    margin-left: 12.5px;
+    margin-top: 37.5px;
+    font-size: 21px;
+    text-overflow: shrink;
+    ignore-parent-flow: true;
+}
+
+.MCV2Large.MCV2HasArt .heroName {
+    visibility: collapse;
+}
+
+.MCV2Card .teamStripe {
+    visibility: collapse;
+}
+
+.MCV2Card #Overlay {
+    width: 100%;
+    height: 100%;
+    z-index: 100;
+    background-color: #000000df;
+    opacity: 0;
+    ignore-parent-flow: true;
+}
+
+.MCV2Card:hover #Overlay {
+    opacity: 1;
+}
+
+.MCV2Card .viewDetails {
+    horizontal-align: center;
+    vertical-align: center;
+    flow-children: right;
+}
+
+.MCV2Card .viewDetails Label {
+    font-family: RadianceCards;
+    font-size: 11px;
+    font-weight: bold;
+    color: white;
+    text-transform: uppercase;
+}
+
+.MCV2Card .arrowIcon {
+    width: 8px;
+    height: 8px;
+    margin-left: 3px;
+    vertical-align: center;
+    background-image: url("s2r://panorama/images/icons/arrow_east.vsvg");
+    background-size: contain;
+    background-repeat: no-repeat;
+}
+
+.MCV2Mini .arrowIcon {
+    width: 12px;
+    height: 12px;
+    margin-left: 0px;
+}

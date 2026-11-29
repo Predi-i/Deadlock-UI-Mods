@@ -7,10 +7,12 @@ $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens
 if ($errors.Count) { throw ($errors | Out-String) }
 . (Join-Path (Split-Path $BuilderPath) 'build_mod_helpers.ps1')
 $decoder = ${function:Convert-Mp3ToWav}
-$compiledPathFunction = $ast.Find({ param($node)
-    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-CompiledOutputPath'
-}, $true)
-. ([scriptblock]::Create($compiledPathFunction.Extent.Text))
+foreach ($name in @('Get-AutoVtexBody', 'Invoke-CompileQueue')) {
+    $definition = $ast.Find({ param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }.GetNewClosure(), $true)
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
 function Assert-True($Condition, $Message) { if (-not $Condition) { throw $Message } }
 
 # Exercise the real decoder's error handling with an in-memory fake FFmpeg.
@@ -55,114 +57,144 @@ function Assert-True($Condition, $Message) { if (-not $Condition) { throw $Messa
     }
 }
 
-# Run only the builder's staging and orphan cleanup blocks, never the builder,
-# compiler, packer, or real filesystem operations.
-$start = $source.IndexOf('        $Utf8NoBom =')
-$end = $source.IndexOf('        $KeysToRemove =', $start)
-$stageBlock = [scriptblock]::Create($source.Substring($start, $end - $start))
-$start = $end
-$end = $source.IndexOf('        # CSDK resolves descriptor dependencies.', $start)
-$cleanupBlock = [scriptblock]::Create($source.Substring($start, $end - $start))
-$ModSourcePath = Join-Path ([IO.Path]::GetTempPath()) 'mp3 source'
-$TempContent = Join-Path ([IO.Path]::GetTempPath()) 'mp3 content'
-$TempGame = Join-Path ([IO.Path]::GetTempPath()) 'mp3 game'
-$SelectedMod = 'Audio-Test'
-$script:files = @{}
+# Ordinary fixture files exercise the production planner and staging. Native
+# commands are stubbed, and the tests never create or change VPK files.
+$root = Join-Path ([IO.Path]::GetTempPath()) ('build-staging-' + [guid]::NewGuid().ToString('N'))
+$sourceRoot = Join-Path $root 'source [copy]'
+$content = Join-Path $root 'content'
+$game = Join-Path $root 'game'
+function Write-Fixture($Directory, $Relative, $Text) {
+    $path = Join-Path $Directory $Relative
+    [IO.Directory]::CreateDirectory((Split-Path $path)) | Out-Null
+    [IO.File]::WriteAllText($path, $Text)
+}
 $script:conversions = 0
 $script:conversionFailure = $false
-function Get-Item {
-    param($LiteralPath)
-    [pscustomobject]@{ FullName = $LiteralPath; Name = (Split-Path $LiteralPath -Leaf); Extension = [IO.Path]::GetExtension($LiteralPath); Length = $script:files[$LiteralPath] }
-}
-function Get-ChildItem {
-    param($Path, $LiteralPath, [switch]$Recurse, [switch]$File)
-    if ($LiteralPath) { $Path = $LiteralPath }
-    foreach ($name in @($script:files.Keys)) {
-        if ($name.StartsWith($Path + [IO.Path]::DirectorySeparatorChar)) { Get-Item -LiteralPath $name }
-    }
-}
-function Test-Path {
-    param($LiteralPath)
-    if ($script:files.ContainsKey($LiteralPath)) { return $true }
-    foreach ($name in $script:files.Keys) {
-        if ($name.StartsWith($LiteralPath + [IO.Path]::DirectorySeparatorChar)) { return $true }
-    }
-    return $false
-}
-function New-Item { param($ItemType, [switch]$Force, $Path) }
-function Copy-Item {
-    param($Path, $LiteralPath, $Destination, [switch]$Force)
-    if ($LiteralPath) { $Path = $LiteralPath }
-    $script:files[$Destination] = $script:files[$Path]
-}
-function Remove-Item {
-    param($Path, [switch]$Recurse, [switch]$Force, $ErrorAction)
-    $script:files.Remove($Path)
-}
-function Get-CompileKeyForFile($FileInfo) { [string]$script:files[$FileInfo.FullName] }
 function Convert-Mp3ToWav {
     param($Source, $Destination)
     if ($script:conversionFailure) { throw 'Mock MP3 conversion failure' }
     $script:conversions++
-    $script:files[$Destination] = $script:files[$Source] + 100
+    [IO.File]::WriteAllText($Destination, 'decoded ' + [IO.File]::ReadAllText($Source))
 }
-function Run-Staging {
-    $script:CurrentFiles = @{}
-    $script:FilesToCompile = New-Object System.Collections.Generic.List[string]
-    $script:SourceFiles = @(Get-ChildItem -LiteralPath $ModSourcePath -Recurse -File)
-    . $stageBlock
-    . $cleanupBlock
-    $script:lastQueue = @($FilesToCompile)
+function Get-InputHashes($Plan) {
+    $hashes = @{}
+    foreach ($file in $Plan.Inputs) { $hashes[$file.Relative] = $file.Hash }
+    return $hashes
 }
-$BuildCache = @{}
-$Force = $false
-$mp3 = Join-Path $ModSourcePath 'sounds/mods/alert.MP3'
-$wav = Join-Path $TempContent 'sounds/mods/alert.wav'
-$compiled = Join-Path $TempGame 'sounds/mods/alert.vsnd_c'
-$events = Join-Path $ModSourcePath 'soundevents/custom.vsndevts'
-$script:files[$mp3] = 10
-$script:files[$events] = 20
-Run-Staging
-Assert-True ($script:conversions -eq 1 -and $script:lastQueue -contains $wav) 'MP3 did not queue a generated WAV'
-Assert-True ($script:lastQueue -contains (Join-Path $TempContent 'soundevents/custom.vsndevts')) 'Sound events stopped compiling'
-Assert-True (-not $script:files.ContainsKey((Join-Path $TempContent 'sounds/mods/alert.mp3'))) 'Raw MP3 copied into content staging'
-Assert-True ($script:files[$mp3] -eq 10) 'Source MP3 modified'
-$script:files[$compiled] = 30
-$script:files[(Join-Path $TempGame 'soundevents/custom.vsndevts_c')] = 40
-Run-Staging
-Assert-True ($script:conversions -eq 1 -and $script:lastQueue.Count -eq 0 -and $script:files.ContainsKey($wav) -and $script:files.ContainsKey($compiled)) 'Unchanged MP3 rebuilt or generated sound was deleted'
-$script:files[$mp3] = 11
-Run-Staging
-Assert-True ($script:conversions -eq 2 -and $script:lastQueue -contains $wav -and $script:files[$wav] -eq 111) 'Changed MP3 did not reconvert'
-$script:files.Remove($wav)
-Run-Staging
-Assert-True ($script:conversions -eq 3 -and $script:lastQueue -contains $wav) 'Missing WAV not restored'
-$script:files.Remove($compiled)
-Run-Staging
-Assert-True ($script:conversions -eq 3 -and $script:lastQueue -contains $wav) 'Missing compiled sound did not queue existing WAV'
-$Force = $true
-Run-Staging
-Assert-True ($script:conversions -eq 4 -and $script:lastQueue -contains $wav) 'Force build did not reconvert MP3'
-$Force = $false
-$sourceWav = [IO.Path]::ChangeExtension($mp3, '.wav')
-$script:files[$sourceWav] = 50
-$rejected = $false
-try { Run-Staging } catch { $rejected = $_.ToString().Contains('Conflicting sound inputs') }
-Assert-True ($rejected -and $script:conversions -eq 4 -and $script:files[$mp3] -eq 11 -and $script:files[$sourceWav] -eq 50) 'Same-name MP3/WAV inputs accepted or modified'
-$script:files.Remove($sourceWav)
-$mp3CacheKey = ($SelectedMod + '|' + $mp3.Substring($ModSourcePath.Length + 1)).ToLower()
-$oldKey = $BuildCache[$mp3CacheKey]
-Assert-True ($oldKey -eq '11') 'MP3 cache key missing before failure test'
-$script:conversionFailure = $true
-$script:files[$mp3] = 12
-$rejected = $false
-try { Run-Staging } catch { $rejected = $_.ToString().Contains('Mock MP3 conversion failure') }
-Assert-True ($rejected -and $BuildCache[$mp3CacheKey] -eq $oldKey) 'Conversion failure updated cache or was ignored'
-$script:conversionFailure = $false
-$script:files.Remove($mp3)
-$script:files[$compiled] = 30
-Run-Staging
-Assert-True (-not $script:files.ContainsKey($wav) -and -not $script:files.ContainsKey($compiled)) 'Deleted MP3 left a generated WAV or compiled sound'
+function Stage-Build($Previous) {
+    $script:plan = Get-BuildPlan -Source $sourceRoot
+    @(Update-BuildStaging -Plan $plan -Previous $Previous -Content $content -Game $game)
+}
+function Has-Input($Queue, $Relative) {
+    return $Queue.Input -contains (Join-Path $content $Relative)
+}
+
+try {
+    $mp3 = 'sounds/mods/alert.MP3'
+    $wav = 'sounds/mods/alert.wav'
+    $sound = 'sounds/mods/alert.vsnd_c'
+    $font = 'panorama/fonts/radiancecards-bold.otf'
+    $ttf = 'panorama/fonts/old.ttf'
+    $image = 'panorama/images/hero.png'
+    $vtex = 'panorama/images/hero.vtex'
+    $texture = 'panorama/images/hero.vtex_c'
+    $custom = 'panorama/images/custom.vtex'
+    Write-Fixture $sourceRoot $mp3 'mp3 a'
+    Write-Fixture $sourceRoot 'soundevents/custom.vsndevts' 'events'
+    Write-Fixture $sourceRoot $font 'otf font'
+    Write-Fixture $sourceRoot $ttf 'ttf font'
+    Write-Fixture $sourceRoot $image 'image'
+    Write-Fixture $sourceRoot $custom '"m_algorithm" "string" "LegacyProcessor"'
+    Write-Fixture $sourceRoot 'panorama/.hidden/dev.js' 'never compile'
+    Write-Fixture $sourceRoot 'node_modules/example/index.js' 'never compile'
+    Write-Fixture $sourceRoot 'panorama/bridge.html' 'never stage'
+    $queue = @(Stage-Build @{})
+    Assert-True ($queue.Count -eq 4 -and (Has-Input $queue $wav) -and (Has-Input $queue $vtex) -and (Has-Input $queue $custom)) 'Unexpected compile inputs'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $game $font))) -eq 'otf font') 'OTF was excluded or sent to the compiler'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $game $ttf))) -eq 'ttf font') 'TTF was excluded or sent to the compiler'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $content $wav))) -eq 'decoded mp3 a') 'MP3 did not stage a WAV'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $content $vtex))).Contains('panorama/images/hero.png')) 'Image descriptor points at the wrong source'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $content $mp3))) 'Raw MP3 copied into content staging'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $game 'panorama/bridge.html'))) 'Unsupported raw data was staged'
+    foreach ($entry in $queue) { Write-Fixture (Split-Path $entry.Output) (Split-Path $entry.Output -Leaf) 'compiled mock' }
+    Assert-BuildOutputs -Plan $plan -Game $game
+    $hashes = Get-InputHashes $plan
+
+    $queue = @(Stage-Build $hashes)
+    Assert-True ($queue.Count -eq 0 -and $script:conversions -eq 1) 'Unchanged resources rebuilt'
+
+    Write-Fixture $sourceRoot $font 'updated otf'
+    Remove-Item -LiteralPath (Join-Path $sourceRoot $ttf)
+    Remove-Item -LiteralPath (Join-Path $content $image)
+    $queue = @(Stage-Build $hashes)
+    Assert-True ($queue.Count -eq 2 -and (Has-Input $queue $custom) -and (Has-Input $queue $vtex)) 'Restored image did not requeue both descriptors'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $game $font))) -eq 'updated otf') 'Changed font not staged'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $game $ttf))) 'Deleted font remained in game staging'
+    $hashes = Get-InputHashes $plan
+
+    Write-Fixture $sourceRoot $vtex 'custom descriptor'
+    $queue = @(Stage-Build $hashes)
+    Assert-True ((Has-Input $queue $vtex) -and ([IO.File]::ReadAllText((Join-Path $content $vtex))) -eq 'custom descriptor') 'Custom descriptor did not replace generated descriptor'
+    Remove-Item -LiteralPath (Join-Path $sourceRoot $vtex)
+    $queue = @(Stage-Build (Get-InputHashes $plan))
+    Assert-True ((Has-Input $queue $vtex) -and ([IO.File]::ReadAllText((Join-Path $content $vtex))).Contains('panorama/images/hero.png')) 'Deleted custom descriptor did not restore generated descriptor'
+
+    Remove-Item -LiteralPath (Join-Path $sourceRoot $image)
+    Write-Fixture $sourceRoot $texture 'precompiled replacement'
+    $queue = @(Stage-Build $hashes)
+    Assert-True ((Has-Input $queue $custom) -and -not (Has-Input $queue $vtex) -and
+        ([IO.File]::ReadAllText((Join-Path $game $texture))) -eq 'precompiled replacement') 'Image removal deleted replacement output or skipped other descriptors'
+
+    $script:conversionFailure = $true
+    Write-Fixture $sourceRoot $mp3 'mp3 b'
+    $rejected = $false
+    try { Stage-Build $hashes } catch { $rejected = $_.ToString().Contains('Mock MP3 conversion failure') }
+    Assert-True ($rejected -and ([IO.File]::ReadAllText((Join-Path $content $wav))) -eq 'decoded mp3 a') 'Conversion failure was ignored or damaged WAV'
+    $script:conversionFailure = $false
+    $queue = @(Stage-Build $hashes)
+    Assert-True ((Has-Input $queue $wav) -and ([IO.File]::ReadAllText((Join-Path $content $wav))) -eq 'decoded mp3 b') 'Changed MP3 did not reconvert'
+    $hashes = Get-InputHashes $plan
+
+    Write-Fixture $sourceRoot $wav 'source WAV'
+    $rejected = $false
+    try { Stage-Build $hashes } catch { $rejected = $_.ToString().Contains('Conflicting sound inputs') }
+    Assert-True ($rejected -and ([IO.File]::ReadAllText((Join-Path $sourceRoot $wav))) -eq 'source WAV') 'MP3/WAV conflict not caught before staging'
+
+    Remove-Item -LiteralPath (Join-Path $sourceRoot $mp3)
+    $queue = @(Stage-Build $hashes)
+    Assert-True ((Has-Input $queue $wav) -and ([IO.File]::ReadAllText((Join-Path $content $wav))) -eq 'source WAV') 'MP3 to WAV switch did not stage its new owner'
+    Remove-Item -LiteralPath (Join-Path $sourceRoot $wav)
+    $queue = @(Stage-Build (Get-InputHashes $plan))
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $content $wav)) -and -not (Test-Path -LiteralPath (Join-Path $game $sound))) 'Deleted audio left stale staging'
+
+    $script:exitCode = 1
+    function Invoke-NativeCommand {
+        param($FilePath, $Arguments)
+        Assert-True ($Arguments.Count -eq 3 -and $Arguments[0] -eq '-i' -and $Arguments[1] -eq $queued.Input -and $Arguments[2] -eq '-nop4') 'Compiler input was not passed as one literal argument'
+        [pscustomobject]@{ ExitCode = $script:exitCode; Output = @('mock compiler diagnostic') }
+    }
+    $output = Join-Path $game 'panorama/images/custom.vtex_c'
+    $queued = [pscustomobject]@{ Input = (Join-Path $content $custom); Output = $output }
+    $rejected = $false
+    try { Invoke-CompileQueue -Compiler 'never executed' -Queue @($queued) } catch {
+        $rejected = $_.ToString().Contains('mock compiler diagnostic')
+    }
+    Assert-True $rejected 'Compiler failure was reported as success'
+    $script:exitCode = 0
+    Invoke-CompileQueue -Compiler 'never executed' -Queue @($queued)
+    $rejected = $false
+    try { Assert-BuildOutputs -Plan $plan -Game $game } catch { $rejected = $_.ToString().Contains('custom.vtex_c') }
+    Assert-True $rejected 'Successful exit without an output accepted an old compiled artifact'
+} finally {
+    Assert-BuildChildPath -Path $root -Parent ([IO.Path]::GetTempPath())
+    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
+$cards = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../Match-History-Cards-Redesign_V2')).Path
+$fontPath = Join-Path 'panorama' 'fonts/radiancecards-bold.otf'
+$cardsPlan = Get-BuildPlan -Source $cards
+$cardFont = $cardsPlan.Inputs | Where-Object { $_.Relative -eq $fontPath }
+Assert-True ($cardFont.Kind -eq 'Raw' -and -not $cardFont.CompilerInput -and $cardsPlan.Outputs.ContainsKey($fontPath)) 'The real V2 font is missing from the pack input plan'
 
 # UI-Mods also compiles releases through a separate loop. Exercise just its
 # conversion block with the same mock files, without staging or compiling mods.
@@ -176,14 +208,21 @@ if ([IO.File]::Exists($ciPath)) {
     }, $true)
     Assert-True ($null -ne $ciLoop) 'Release builder does not convert MP3 inputs'
     $ciConversion = [scriptblock]::Create($ciLoop.Extent.Text)
-    $Content = Join-Path ([IO.Path]::GetTempPath()) 'ci mp3 content'
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('release-audio-' + [guid]::NewGuid().ToString('N'))
+    $Content = Join-Path $root 'content'
     $ciMp3 = Join-Path $Content 'sounds/mods/release.mp3'
-    $ciWav = [IO.Path]::ChangeExtension($ciMp3, '.wav')
-    $script:files[$ciMp3] = 20
-    . $ciConversion
-    Assert-True ($script:files[$ciWav] -eq 120 -and $script:files[$ciMp3] -eq 20) 'Release MP3 did not produce a WAV or source was modified'
-    $rejected = $false
-    try { . $ciConversion } catch { $rejected = $_.ToString().Contains('Conflicting sound inputs') }
-    Assert-True ($rejected -and $script:files[$ciWav] -eq 120) 'Release builder overwrote a conflicting WAV'
+    $ciWav = Join-Path $Content 'sounds/mods/release.wav'
+    try {
+        Write-Fixture $Content 'sounds/mods/release.mp3' 'release mp3'
+        . $ciConversion
+        Assert-True (([IO.File]::ReadAllText($ciWav)) -eq 'decoded release mp3') 'Release MP3 did not produce a WAV'
+        $rejected = $false
+        try { . $ciConversion } catch { $rejected = $_.ToString().Contains('Conflicting sound inputs') }
+        Assert-True ($rejected -and ([IO.File]::ReadAllText($ciWav)) -eq 'decoded release mp3') 'Release builder overwrote a conflicting WAV'
+    } finally {
+        Assert-BuildChildPath -Path $root -Parent ([IO.Path]::GetTempPath())
+        if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+    }
+
 }
-'PASS: MP3 conversion errors, incremental reuse, changed/missing/forced sounds, collisions, source preservation and deletion (in-memory files; no compiler or VPK writes)'
+'PASS: font and audio staging, stale outputs, texture transitions and compiler failure (no native compiler or VPK writes)'
