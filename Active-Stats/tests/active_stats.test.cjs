@@ -183,6 +183,10 @@ test('overlay and row children are deferred until modifiers become active', () =
     fire.row.AddClass('shouldShow');
     f.advance(250);
     assert.equal(f.find('ActiveStatsRow_fireRate_val').text, '10%');
+    assert.equal(f.find('ActiveStatsCrosshairOverlay').style.flowChildren, 'down');
+    assert.equal(f.find('ActiveStatsRow_fireRate').style.borderLeftColor, '#7ae66e');
+    assert.equal(f.find('ActiveStatsRow_fireRate_icon').style.width, '17px');
+    assert.equal(f.find('ActiveStatsRow_fireRate_val').style.fontSize, '14px');
     assert.equal(f.find('ActiveStatsRow_clipSize').children.length, 0, 'inactive rows stay unpopulated');
     f.modifier(f.owners.weapon, 'clipSizeContainer', '6', {postfix: ''});
     f.advance(900);

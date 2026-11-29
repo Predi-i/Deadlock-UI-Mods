@@ -460,6 +460,50 @@
         return container;
     }
 
+    function applyOverlayBaseStyles(overlay) {
+        overlay.style.horizontalAlign = 'center';
+        overlay.style.verticalAlign = 'center';
+        overlay.style.width = 'fit-children';
+        overlay.style.height = 'fit-children';
+        overlay.style.flowChildren = 'down';
+        overlay.style.padding = '2px 0px';
+        overlay.style.visibility = 'collapse';
+    }
+
+    function applyRowBaseStyles(row) {
+        row.style.flowChildren = 'right';
+        row.style.verticalAlign = 'center';
+        row.style.width = 'fit-children';
+        row.style.margin = '2px 0px';
+        row.style.padding = '2px 7px 2px 5px';
+        row.style.borderRadius = '3px';
+        row.style.borderLeft = '2px solid #ffffff30';
+        row.style.backgroundColor = '#000000a6';
+        row.style.transitionProperty = 'background-color';
+        row.style.transitionDuration = '0.15s';
+        row.style.visibility = 'collapse';
+    }
+
+    function applyIconBaseStyles(icon, svg) {
+        icon.style.width = '17px';
+        icon.style.height = '17px';
+        icon.style.verticalAlign = 'center';
+        icon.style.marginRight = '6px';
+        icon.style.backgroundSize = 'contain';
+        icon.style.backgroundRepeat = 'no-repeat';
+        icon.style.backgroundImage = 'url("' + svg + '")';
+        icon.style.washColor = '#FFEFD7';
+    }
+
+    function applyValueBaseStyles(val) {
+        val.style.fontSize = '14px';
+        val.style.fontWeight = 'bold';
+        val.style.fontFamily = 'sansMono';
+        val.style.textShadow = '0px 1px 3px 2.0 #000000';
+        val.style.color = '#FFEFD7';
+        val.style.verticalAlign = 'center';
+    }
+
     function ensureOverlay(contentParts) {
         const parent = resolveGameplayHud();
         if (!isValid(parent)) return null;
@@ -469,7 +513,9 @@
             if (!isValid(overlay)) {
                 overlay = $.CreatePanel('Panel', parent, IDS.overlay, { hittest: 'false', hittestchildren: 'false' });
             }
-            overlay.style.visibility = 'collapse';
+            // Active-Stats CSS is scoped to CitadelHudActivePlayerStats, while the
+            // overlay lives under HudCore, so overlay/row geometry must stay inline.
+            applyOverlayBaseStyles(overlay);
             State.rowPanels.clear();
             State.rowValues.clear();
             for (let s = 0; s < STAT_DEFS.length; s++) {
@@ -479,7 +525,7 @@
                 if (!isValid(row)) {
                     row = $.CreatePanel('Panel', overlay, rowId);
                     row.AddClass('ActiveStatsRow');
-                    row.style.visibility = 'collapse';
+                    applyRowBaseStyles(row);
                 }
                 State.rowPanels.set(def.key, row);
                 const val = findChild(row, rowId + '_val');
@@ -506,12 +552,13 @@
                     icon.AddClass('statIcon');
                     icon.AddClass('PropertiesIcon');
                     icon.AddClass(def.iconClass);
-                    icon.style.backgroundImage = 'url("' + def.svg + '")';
+                    applyIconBaseStyles(icon, def.svg);
                 }
                 let val = findChild(row, rowId + '_val');
                 if (!isValid(val)) {
                     val = $.CreatePanel('Label', row, rowId + '_val');
                     val.AddClass('ActiveStatsValue');
+                    applyValueBaseStyles(val);
                     val.text = '';
                 }
                 State.rowValues.set(def.key, val);
@@ -567,6 +614,9 @@
             row.SetHasClass('isBuff', !isNeg);
             row.SetHasClass('isDebuff', isNeg);
         }
+        const color = isNeg ? '#ff6e6e' : '#7ae66e';
+        if (row.style.borderLeftColor !== color) row.style.borderLeftColor = color;
+        if (val.style.color !== color) val.style.color = color;
         if (val.text !== text) val.text = text;
         if (row.style.visibility !== 'visible') row.style.visibility = 'visible';
     }
