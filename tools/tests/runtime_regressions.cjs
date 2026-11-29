@@ -327,9 +327,9 @@ for (const [layout, kind, message] of [
     assert.equal(r.advance(), 1.0, 'Well Played idles at 1.0s while in hideout');
     assert.equal(childChecks, 0, 'Well Played skips damageImpactInfo reads while suspended');
     hud.RemoveClass('InHideout');
-    assert.equal(r.advance(), 1.0, 'idle timer wakes up once before switching to 20Hz');
+    assert.equal(r.advance(), 1.0, 'idle timer wakes up once before switching to 10Hz');
     assert.equal(childChecks, 1);
-    assert.equal(r.advance(), 0.05, 'Well Played polls at 20Hz during active combat');
+    assert.equal(r.advance(), 0.1, 'Well Played polls at 10Hz during active combat');
     assert.equal(childChecks, 2);
     context.alive = false; r.advance();
 }

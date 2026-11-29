@@ -1,12 +1,8 @@
 // Well Played On Kill
-// Auto-sends a chat line the instant the damage-impact HUD flags a kill (not a kill assist).
+// Auto-sends a chat line when the damage-impact HUD flags a kill (not a kill assist).
 //
 // Kill detection: hud_damage_impact.css distinguishes .killed (KILL) from .assist (KILL ASSIST)
-// on each .damageImpactInstance panel. We poll #damageImpactInfo children for `killed && !assist`.
-//
-// Chat sending: there is no scriptable "say" API, so we drive the stock chat panel --
-// open it with a console command, write into #ChatInput, dispatch CitadelChatInputSubmitted,
-// then blur. Same trick works in other mods; the timing hacks below are why it is not a one-liner.
+// on each .damageImpactInstance panel inside #damageImpactInfo.
 
 (() => {
     'use strict';
@@ -14,31 +10,25 @@
     const CONFIG = {
         MESSAGE: 'Well Played!',
 
-        // How often we look for a fresh kill. 20 Hz (50ms) keeps chat reaction
-        // instant within the 3s kill cooldown while avoiding per-frame JS/C++ bridge overhead.
-        POLL_RATE: 0.05,
+        // 10 Hz (100ms) keeps reaction well within the 2-3s kill banner lifetime and 3s cooldown.
+        POLL_RATE: 0.1,
         // Poll rate while #damageImpactInfo cannot be resolved or the match HUD is hidden.
         POLL_RATE_IDLE: 1.0,
+        // Recheck rare HUD suspension flags (hideout/escape/post-game) at 2 Hz instead of every tick.
+        HUD_CHECK_MS: 500,
 
-        // Console commands that open the ALL chat, tried in order until one produces an ALL
-        // target. The winner is cached for the rest of the session. `say_chat_team` is the
-        // confirmed team-chat command; the ALL variant is inferred from the ChatTeam/Chat
-        // keybind pair in popup_settings.xml, so it may need a manual fix after testing.
-        OPEN_COMMANDS: ['say_chat', 'say_chat_all', 'chat_all'],
+        // Confirmed in DumpSource2/commands.txt (`say_chat` opens ALL chat).
+        OPEN_COMMAND: 'say_chat',
 
         // Delays before each submit attempt, in seconds. First one is next-frame.
         RETRY_DELAYS: [0, 0.016, 0.033, 0.05, 0.1, 0.2],
-        // Extra ticks the chat target must stay ready before we submit. The chat label goes
-        // live one tick before the input actually accepts a submit, so 0 drops messages.
+        // Extra ticks the chat target must stay ready before we submit.
         CONFIRM_TICKS: 1,
 
-        // Refuse to submit unless the chat target really is ALL. Set false to send into
-        // whatever channel happens to be open (useful to isolate a broken OPEN_COMMANDS list).
+        // Refuse to submit unless the chat target is ALL.
         REQUIRE_ALL_TARGET: true,
 
-        // Kills within this window of the last accepted one send nothing. A double kill is one
-        // "Well Played!", not two. Measured from when the kill is detected, so a burst of kills
-        // never queues up behind the send -- extras are dropped outright.
+        // Kills within this window send one message at most.
         COOLDOWN_MS: 3000,
 
         DEBUG: false,
@@ -46,6 +36,8 @@
 
     const IDS = {
         info: 'damageImpactInfo',
+        chat: 'Chat',
+        chatControls: 'ChatControls',
         chatInput: 'ChatInput',
         chatTargetLabel: 'ChatTargetLabel',
     };
@@ -56,16 +48,20 @@
     const CTX = $.GetContextPanel();
 
     const State = {
+        core: null,
+        hud: null,
         info: null,
+        chat: null,
+        controls: null,
         chatInput: null,
         chatTargetLabel: null,
+        nextHudCheckMs: 0,
+        suspended: false,
         primed: false,
         sending: false,
         lastAcceptedMs: 0,
         attempt: 0,
         readyStreak: 0,
-        cmdIndex: 0,
-        cmdLocked: false,
     };
 
     function log(message) {
@@ -77,6 +73,15 @@
 
     function isValid(panel) {
         return !!(panel && (!panel.IsValid || panel.IsValid()));
+    }
+
+    function isDirectChild(panel, parent) {
+        if (!isValid(panel) || !isValid(parent)) return false;
+        try {
+            return panel.GetParent() === parent;
+        } catch (e) {
+            return false;
+        }
     }
 
     function hasClass(panel, className) {
@@ -94,35 +99,11 @@
         return isValid(child) ? child : null;
     }
 
-    function getRoot() {
-        let cursor = CTX;
-        let guard = 0;
-        while (cursor && cursor.GetParent && cursor.GetParent() && guard < 50) {
-            cursor = cursor.GetParent();
-            guard += 1;
-        }
-        return cursor || CTX;
-    }
-
     // ---------------------------------------------------------------- instance guard
 
-    // The layout that hosts this script is instantiated once per HUD load -- the kill panels
-    // are snippet children, and snippets do not re-run layout scripts. But a HUD reload (or a
-    // second copy of the mod) would leave two poll loops racing, so each instance stamps a
-    // generation into the shared store and older loops retire on their next tick.
-    function getStore() {
-        try {
-            if (typeof GameUI !== 'undefined' && GameUI.CustomUIConfig) return GameUI.CustomUIConfig();
-        } catch (e) {}
-        try {
-            globalThis.__WellPlayedFallbackStore = globalThis.__WellPlayedFallbackStore || {};
-            return globalThis.__WellPlayedFallbackStore;
-        } catch (e) {
-            return {};
-        }
-    }
-
-    const store = getStore();
+    const store = (typeof GameUI !== 'undefined' && GameUI.CustomUIConfig)
+        ? GameUI.CustomUIConfig()
+        : globalThis;
     const previous = store[STORE_KEY];
     const GENERATION = ((previous && previous.generation) || 0) + 1;
     store[STORE_KEY] = { generation: GENERATION };
@@ -135,58 +116,51 @@
 
     // ---------------------------------------------------------------- chat sending
 
+    function resolveCore() {
+        if (isDirectChild(CTX, State.core) && hasClass(State.core, 'HudCore')) return State.core;
+        const parent = isValid(CTX) ? CTX.GetParent() : null;
+        State.core = hasClass(parent, 'HudCore') ? parent : null;
+        State.hud = isValid(State.core) ? State.core.GetParent() : null;
+        State.chat = null;
+        State.controls = null;
+        State.chatInput = null;
+        State.chatTargetLabel = null;
+        return State.core;
+    }
+
     function resolveChatPanels() {
-        const parent = CTX.GetParent();
-        const core = hasClass(parent, "HudCore") ? parent : null;
-        const controls = directChild(directChild(core, "Chat"), "ChatControls");
-        State.chatInput = directChild(controls, IDS.chatInput);
-        State.chatTargetLabel = directChild(controls, IDS.chatTargetLabel);
+        const core = resolveCore();
+        if (!core) return false;
+        if (!isDirectChild(State.chat, core)) {
+            State.chat = directChild(core, IDS.chat);
+            State.controls = null;
+            State.chatInput = null;
+            State.chatTargetLabel = null;
+        }
+        if (!isDirectChild(State.controls, State.chat)) {
+            State.controls = directChild(State.chat, IDS.chatControls);
+            State.chatInput = null;
+            State.chatTargetLabel = null;
+        }
+        if (!isDirectChild(State.chatInput, State.controls)) {
+            State.chatInput = directChild(State.controls, IDS.chatInput);
+        }
+        if (!isDirectChild(State.chatTargetLabel, State.controls)) {
+            State.chatTargetLabel = directChild(State.controls, IDS.chatTargetLabel);
+        }
         return !!(State.chatInput && State.chatTargetLabel);
     }
 
     function isAllChatTarget() {
         if (!CONFIG.REQUIRE_ALL_TARGET) return true;
-        if (!isValid(State.chatTargetLabel)) return false;
-
-        // The text is localized, so checking for "(ALL)" breaks on non-English clients.
-        // The root chat panel has a class indicating the current target, e.g. "ChatTarget_GameAll".
-        let cursor = State.chatTargetLabel;
-        let guard = 0;
-        while (cursor && guard < 20) {
-            if (hasClass(cursor, 'ChatTarget_GameAll')) return true;
-            if (hasClass(cursor, 'ChatTarget_Team') || hasClass(cursor, 'ChatTarget_Party')) return false;
-            try {
-                if (typeof cursor.GetParent === 'function') {
-                    cursor = cursor.GetParent();
-                } else {
-                    break;
-                }
-            } catch (e) {
-                break;
-            }
-            guard += 1;
-        }
-
-        // Fallback for safety
-        let text = '';
-        try {
-            text = String(State.chatTargetLabel.text || '').trim();
-        } catch (e) {
-            return false;
-        }
-        if (!text) return false;
-
-        // Unlocalized token, or the resolved "[ALL]" / "To (ALL):" forms. The closing bracket
-        // keeps these from matching the ALLIES channel.
-        return text === '#citadel_chat_placeholder' || text.indexOf('(ALL)') !== -1 || text.indexOf('[ALL]') !== -1;
+        return hasClass(State.chat, 'ChatTarget_GameAll');
     }
 
     function openChat() {
-        const command = CONFIG.OPEN_COMMANDS[State.cmdIndex];
         try {
-            $.DispatchEvent('CitadelConCommand', command);
+            $.DispatchEvent('CitadelConCommand', CONFIG.OPEN_COMMAND);
         } catch (e) {}
-        log('open chat via ' + command);
+        log('open chat via ' + CONFIG.OPEN_COMMAND);
     }
 
     function closeChat(input) {
@@ -209,8 +183,7 @@
             return;
         }
         closeChat(input);
-        State.cmdLocked = true;
-        log('sent "' + CONFIG.MESSAGE + '" via ' + CONFIG.OPEN_COMMANDS[State.cmdIndex]);
+        log('sent "' + CONFIG.MESSAGE + '" via ' + CONFIG.OPEN_COMMAND);
         State.sending = false;
     }
 
@@ -234,17 +207,7 @@
             return;
         }
 
-        // This open command never produced a usable ALL target -- try the next candidate.
-        if (!State.cmdLocked && State.cmdIndex < CONFIG.OPEN_COMMANDS.length - 1) {
-            State.cmdIndex += 1;
-            State.attempt = 0;
-            State.readyStreak = 0;
-            openChat();
-            $.Schedule(CONFIG.RETRY_DELAYS[0], trySubmit);
-            return;
-        }
-
-        log('gave up: no usable ALL chat target');
+        log('gave up: chat did not switch to ALL target');
         if (isValid(State.chatInput)) closeChat(State.chatInput);
         State.sending = false;
     }
@@ -259,15 +222,10 @@
 
     function onKill() {
         const now = Date.now();
-
-        // Stamped on the accepted kill rather than on the completed send, so kills landing in the
-        // same instant as the first one are rejected here instead of stacking behind it.
         if (State.lastAcceptedMs && now - State.lastAcceptedMs < CONFIG.COOLDOWN_MS) {
             log('kill within ' + CONFIG.COOLDOWN_MS + 'ms cooldown, ignored');
             return;
         }
-        // Redundant while the cooldown outlasts a send, but guarantees we never overwrite the
-        // text of a submit that is still in flight.
         if (State.sending) {
             log('send in flight, kill ignored');
             return;
@@ -281,19 +239,31 @@
     // ---------------------------------------------------------------- kill detection
 
     function resolveInfo() {
-        if (!isValid(State.info) || State.info.GetParent() !== CTX) {
+        if (!isDirectChild(State.info, CTX)) {
             State.info = directChild(CTX, IDS.info);
         }
         return State.info;
     }
 
-    function isHudSuspended() {
-        const core = isValid(CTX) ? CTX.GetParent() : null;
-        const hud = isValid(core) && hasClass(core, 'HudCore') ? core.GetParent() : null;
-        if (!isValid(hud)) return false;
-        return hud.visible === false || hasClass(hud, 'InHideout') || hasClass(hud, 'HudHiddenPanel') ||
-            hasClass(hud, 'ShowEscapeMenu') || hasClass(hud, 'HudTakeoverEnabled') ||
-            hasClass(hud, 'inPostGame') || hasClass(hud, 'GameStatePostGame');
+    function isHudSuspended(now) {
+        if (CTX.visible === false) {
+            State.suspended = true;
+            return true;
+        }
+        if (!State.suspended && now < State.nextHudCheckMs) return false;
+        State.nextHudCheckMs = now + CONFIG.HUD_CHECK_MS;
+
+        resolveCore();
+        const hud = State.hud;
+        if (!isValid(hud)) {
+            State.suspended = false;
+            return false;
+        }
+        State.suspended = hud.visible === false || hasClass(hud, 'InHideout') ||
+            hasClass(hud, 'HudHiddenPanel') || hasClass(hud, 'ShowEscapeMenu') ||
+            hasClass(hud, 'HudTakeoverEnabled') || hasClass(hud, 'inPostGame') ||
+            hasClass(hud, 'GameStatePostGame');
+        return State.suspended;
     }
 
     function scan() {
@@ -302,7 +272,7 @@
             return;
         }
 
-        if (CTX.visible === false || isHudSuspended()) {
+        if (isHudSuspended(Date.now())) {
             $.Schedule(CONFIG.POLL_RATE_IDLE, scan);
             return;
         }
@@ -331,8 +301,7 @@
             if (!isValid(panel)) continue;
 
             if (!hasClass(panel, 'killed') || hasClass(panel, 'assist')) {
-                // Panels can be pooled and reused for the next damage instance, which always
-                // starts without `killed` -- clearing here lets a reused panel fire again.
+                // Pooled damage instances clear .killed on reuse.
                 panel[FIRED_FLAG] = false;
                 continue;
             }
