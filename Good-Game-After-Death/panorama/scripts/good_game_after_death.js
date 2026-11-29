@@ -8,8 +8,10 @@
     const CONFIG = {
         MESSAGE: 'Good Game!',
 
-        // How often we check for death. Polling at 0.3s is sufficient for death detection.
+        // How often we check for death while in an active match.
         POLL_RATE: 0.3,
+        // Slower poll rate while in hideout/menus or before HUD panels attach.
+        POLL_RATE_IDLE: 1.0,
 
         // Console commands that open the ALL chat, tried in order until one produces an ALL target.
         OPEN_COMMANDS: ['say_chat', 'say_chat_all', 'chat_all'],
@@ -33,10 +35,17 @@
         chatTargetLabel: 'ChatTargetLabel',
     };
 
+    const DISCOVERY_RETRY_MS = 800;
     const STORE_KEY = 'GoodGameAfterDeath';
     const CTX = $.GetContextPanel();
 
     const State = {
+        hud: null,
+        core: null,
+        deadHud: null,
+        respawnRoot: null,
+        timerPanel: null,
+        nextDiscoveryMs: 0,
         chatInput: null,
         chatTargetLabel: null,
         sending: false,
@@ -235,51 +244,84 @@
     // ---------------------------------------------------------------- death detection
 
     function isPanelVisible(panel) {
-        try { return panel && panel.visible; } catch(e) { return false; }
+        try { return !!(panel && panel.visible !== false); } catch (e) { return false; }
     }
 
-    function getRespawnTimerSeconds(root) {
-        if (!isValid(root)) return -1;
-        let timerPanel = null;
-        
-        const deadHud = directChild(findHud(), "gameplay_hud_dead");
-        const localRespawnRoot = directChild(deadHud, "respawn_timer");
+    function isDirectChild(panel, parent) {
+        if (!isValid(panel) || !isValid(parent)) return false;
+        try { return panel.GetParent() === parent; } catch (e) { return false; }
+    }
 
-        if (localRespawnRoot && localRespawnRoot.FindChildrenWithClassTraverse) {
-            let localLabels = [];
-            try { localLabels = localRespawnRoot.FindChildrenWithClassTraverse("respawn_number") || []; } catch (e) {}
-            for (let i = 0; i < localLabels.length; i++) {
-                if (isValid(localLabels[i]) && isPanelVisible(localLabels[i])) {
-                    timerPanel = localLabels[i];
-                    break;
-                }
+    function isUnderAncestor(panel, ancestor) {
+        for (let cur = panel, steps = 0; steps < 8 && isValid(cur); steps++) {
+            if (cur === ancestor) return true;
+            try { cur = cur.GetParent(); } catch (e) { return false; }
+        }
+        return false;
+    }
+
+    function resolveHudCached() {
+        if (isValid(State.hud)) return State.hud;
+        State.hud = findHud();
+        return State.hud;
+    }
+
+    function isHudSuspended(hud) {
+        if (!isValid(hud)) return true;
+        return hud.visible === false || hasClass(hud, 'InHideout') || hasClass(hud, 'HudHiddenPanel') ||
+            hasClass(hud, 'ShowEscapeMenu') || hasClass(hud, 'HudTakeoverEnabled') ||
+            hasClass(hud, 'inPostGame') || hasClass(hud, 'GameStatePostGame');
+    }
+
+    function resolveTimerPanel(hud) {
+        if (!isDirectChild(State.deadHud, State.core) && !isDirectChild(State.deadHud, hud)) {
+            const now = Date.now();
+            if (now < State.nextDiscoveryMs) return null;
+            State.nextDiscoveryMs = now + DISCOVERY_RETRY_MS;
+            if (!isDirectChild(State.core, hud)) {
+                State.core = hud?.Children().find(panel => hasClass(panel, 'HudCore')) || null;
             }
+            State.deadHud = directChild(State.core, 'gameplay_hud_dead') || directChild(hud, 'gameplay_hud_dead');
+            State.respawnRoot = null;
+            State.timerPanel = null;
+        }
+        if (!isValid(State.deadHud) || !isPanelVisible(State.deadHud)) return null;
+
+        if (!isDirectChild(State.respawnRoot, State.deadHud)) {
+            State.respawnRoot = directChild(State.deadHud, 'respawn_timer');
+            State.timerPanel = null;
+        }
+        if (!isValid(State.respawnRoot)) return null;
+
+        if (isValid(State.timerPanel) && isUnderAncestor(State.timerPanel, State.respawnRoot)) {
+            return State.timerPanel;
         }
 
-        if (!timerPanel && root.FindChildrenWithClassTraverse) {
-            let labels = [];
-            try { labels = root.FindChildrenWithClassTraverse("RespawnTimer") || []; } catch (e) {}
-            for (let i = 0; i < labels.length; i++) {
-                if (isValid(labels[i]) && isPanelVisible(labels[i])) {
-                    timerPanel = labels[i];
-                    break;
-                }
+        // Native layout: respawn_timer -> .respawn_timer_container -> .respawn_timer_col_right -> Label.respawn_number
+        let candidates = [];
+        try {
+            if (State.respawnRoot.FindChildrenWithClassTraverse) {
+                candidates = State.respawnRoot.FindChildrenWithClassTraverse('respawn_number') || [];
             }
-        }
+        } catch (e) {}
+        State.timerPanel = candidates.find(label => isValid(label)) || null;
+        return State.timerPanel;
+    }
 
-        if (!isValid(timerPanel) || !isPanelVisible(timerPanel)) return -1;
+    function getRespawnTimerSeconds(hud) {
+        const timerPanel = resolveTimerPanel(hud);
+        if (!isValid(timerPanel) || !isPanelVisible(timerPanel) || !timerPanel.visible) return -1;
 
-        let text = "";
-        try { text = String(timerPanel.text || ""); } catch (e) {}
+        let text = '';
+        try { text = String(timerPanel.text || ''); } catch (e) {}
         text = text.trim();
         if (!text) return -1;
-        
+
         const match = text.match(/-?\d+(?:[.,]\d+)?/);
         if (!match || !match[0]) return -1;
-        
-        const parsed = Number(match[0].replace(",", "."));
-        if (!isFinite(parsed)) return -1;
-        return parsed;
+
+        const parsed = Number(match[0].replace(',', '.'));
+        return isFinite(parsed) ? parsed : -1;
     }
 
     function scan() {
@@ -288,7 +330,14 @@
             return;
         }
 
-        const timerSeconds = getRespawnTimerSeconds(getRoot());
+        const hud = resolveHudCached();
+        if (isHudSuspended(hud)) {
+            State.wasDead = false;
+            $.Schedule(CONFIG.POLL_RATE_IDLE, scan);
+            return;
+        }
+
+        const timerSeconds = getRespawnTimerSeconds(hud);
         const isDead = isFinite(timerSeconds) && timerSeconds > 0;
 
         if (isDead && !State.wasDead) {

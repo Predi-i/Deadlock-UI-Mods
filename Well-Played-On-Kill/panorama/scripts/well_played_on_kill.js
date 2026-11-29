@@ -14,13 +14,10 @@
     const CONFIG = {
         MESSAGE: 'Well Played!',
 
-        // How often we look for a fresh kill. $.Schedule is frame-bound, so a callback cannot run
-        // more than once per frame -- this is "every frame", not 100 scans per second, and the
-        // ceiling is the frame rate rather than this number. Idle cost is three calls across the
-        // JS/C++ boundary: #damageImpactInfo is cached, and it has zero children unless you are
-        // actively hitting a hero, so the scan loop does not execute at all most of the time.
-        POLL_RATE: 0.01,
-        // Poll rate while #damageImpactInfo cannot be resolved (menus, loading, hideout).
+        // How often we look for a fresh kill. 20 Hz (50ms) keeps chat reaction
+        // instant within the 3s kill cooldown while avoiding per-frame JS/C++ bridge overhead.
+        POLL_RATE: 0.05,
+        // Poll rate while #damageImpactInfo cannot be resolved or the match HUD is hidden.
         POLL_RATE_IDLE: 1.0,
 
         // Console commands that open the ALL chat, tried in order until one produces an ALL
@@ -290,9 +287,23 @@
         return State.info;
     }
 
+    function isHudSuspended() {
+        const core = isValid(CTX) ? CTX.GetParent() : null;
+        const hud = isValid(core) && hasClass(core, 'HudCore') ? core.GetParent() : null;
+        if (!isValid(hud)) return false;
+        return hud.visible === false || hasClass(hud, 'InHideout') || hasClass(hud, 'HudHiddenPanel') ||
+            hasClass(hud, 'ShowEscapeMenu') || hasClass(hud, 'HudTakeoverEnabled') ||
+            hasClass(hud, 'inPostGame') || hasClass(hud, 'GameStatePostGame');
+    }
+
     function scan() {
         if (isRetired()) {
             log('retired, stopping poll loop');
+            return;
+        }
+
+        if (CTX.visible === false || isHudSuspended()) {
+            $.Schedule(CONFIG.POLL_RATE_IDLE, scan);
             return;
         }
 

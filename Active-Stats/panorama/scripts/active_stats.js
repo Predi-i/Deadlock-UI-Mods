@@ -121,7 +121,7 @@
     const STAT_DEFS = [
         { id: 'fireRateContainer',        key: 'fireRate',         iconClass: 'FireRate',              svg: 's2r://panorama/images/icons/properties/fire_rate.vsvg' },
         { id: 'speedDisplayContainer',    key: 'moveSpeed',        iconClass: 'MoveSpeed',             svg: 's2r://panorama/images/icons/properties/move_speed.vsvg' },
-        { id: 'healingAmpContainer',      key: 'healAmp',          iconClass: 'HealAmplifcation',      svg: 's2r://panorama/images/icons/properties/damage_crit.vsvg' },
+        { id: 'healingAmpContainer',      key: 'healAmp',          iconClass: 'HealingReduction',      svg: 's2r://panorama/images/icons/properties/debuff_healing_reduction.vsvg' },
         { id: 'bulletResistContainer',    key: 'bulletResist',     iconClass: 'ResistBullet',          svg: 's2r://panorama/images/icons/properties/armor_bullet.vsvg' },
         { id: 'techResistContainer',      key: 'techResist',       iconClass: 'ResistSpirit',          svg: 's2r://panorama/images/icons/properties/armor_spirit.vsvg' },
         { id: 'bulletLifeStealContainer', key: 'bulletLifesteal',  iconClass: 'HealthStealingBullets', svg: 's2r://panorama/images/icons/properties/health_stealing_bullets.vsvg' },
@@ -133,6 +133,21 @@
         { id: 'clipSizeContainer',        key: 'clipSize',         iconClass: 'AmmoClipSize',          svg: 's2r://panorama/images/icons/properties/ammo_clip_size.vsvg' },
         { id: 'regenPerSecondContainer',  key: 'regen',            iconClass: 'HealthRegen',           svg: 's2r://panorama/images/icons/properties/health_regen.vsvg' },
     ];
+
+    const SOURCE_PATHS = [
+        ['StatList', 'WeaponColumn'],
+        ['StatList', 'SpiritColumn'],
+        ['StatList', 'VitalityColumn'],
+        ['HudStatBlock', 'CoreStats', 'Weapon'],
+        ['HudStatBlock', 'CoreStats', 'Spirit'],
+    ];
+
+    const SOURCE_OWNER = {
+        fireRate: 'WeaponColumn', clipSize: 'WeaponColumn', bulletLifesteal: 'WeaponColumn',
+        range: 'SpiritColumn', duration: 'SpiritColumn', techLifesteal: 'SpiritColumn',
+        moveSpeed: 'VitalityColumn', healAmp: 'VitalityColumn', bulletResist: 'VitalityColumn',
+        techResist: 'VitalityColumn', regen: 'VitalityColumn', weaponPower: 'Weapon', spirit: 'Spirit',
+    };
 
     // ---------------------------------------------------------------- state
     const State = {
@@ -148,7 +163,6 @@
         sourcePanel: null,
         rowPanels: new Map(),
         rowValues: new Map(),
-        rowIcons: new Map(),
         sourceContainers: new Map(),
         sourceScopes: new Map(),
         scopeParents: new Map(),
@@ -163,17 +177,6 @@
         scheduledTick: null,
     };
     let scoreboardListener = null;
-
-    const STAT_PATHS = {
-        fireRate: ['StatList', 'WeaponColumn'], clipSize: ['StatList', 'WeaponColumn'],
-        bulletLifesteal: ['StatList', 'WeaponColumn'],
-        range: ['StatList', 'SpiritColumn'], duration: ['StatList', 'SpiritColumn'],
-        techLifesteal: ['StatList', 'SpiritColumn'],
-        weaponPower: ['HudStatBlock', 'CoreStats', 'Weapon'], spirit: ['HudStatBlock', 'CoreStats', 'Spirit'],
-        moveSpeed: ['StatList', 'VitalityColumn'], healAmp: ['StatList', 'VitalityColumn'],
-        bulletResist: ['StatList', 'VitalityColumn'], techResist: ['StatList', 'VitalityColumn'],
-        regen: ['StatList', 'VitalityColumn'],
-    };
 
     function resetDiscoveryDeadlines() {
         State.nextHudSearchMs = State.nextCoreSearchMs = State.nextGameplaySearchMs = State.nextSourceSearchMs = 0;
@@ -211,21 +214,18 @@
     }
 
     // ---------------------------------------------------------------- value extraction & classification
+    const HTML_ENTITY_MAP = { '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>' };
+    const ENTITY_REGEX = /&(?:nbsp|amp|lt|gt);/g;
+    const TAG_REGEX = /<[^>]*>/g;
+    const SPACE_REGEX = /\s+/g;
+
     function stripHtml(s) {
         if (!s) return '';
-        let out = '', inTag = false;
-        for (let i = 0; i < s.length; i++) {
-            const ch = s.charAt(i);
-            if (ch === '<') { inTag = true; continue; }
-            if (ch === '>') { inTag = false; continue; }
-            if (!inTag) out += ch;
-        }
-        out = out.split('&nbsp;').join(' ').split('&amp;').join('&');
-        const parts = out.split(/\s+/), clean = [];
-        for (let p = 0; p < parts.length; p++) {
-            if (parts[p]) clean.push(parts[p]);
-        }
-        return clean.join(' ');
+        if (s.indexOf('<') === -1 && s.indexOf('&') === -1) return s.replace(SPACE_REGEX, ' ').trim();
+        return s.replace(TAG_REGEX, '')
+            .replace(ENTITY_REGEX, match => HTML_ENTITY_MAP[match] || match)
+            .replace(SPACE_REGEX, ' ')
+            .trim();
     }
 
     function readBfs(root) {
@@ -256,13 +256,16 @@
 
     function readModifierValue(container, def) {
         if (!isValid(container)) return '';
-        let labels = State.valuePanels.get(container);
         const deltaStat = def.key === 'weaponPower' || def.key === 'spirit';
+        // The engine retains stale delta text after clearing has_delta.
+        if (deltaStat && !hasClass(container, 'has_delta')) return '';
+
+        let labels = State.valuePanels.get(container);
         if (!labels || !isDirectChild(labels.core, container) || !isDirectChild(labels.value, labels.valueParent) ||
             (labels.valueParent !== labels.core && !isDirectChild(labels.valueParent, labels.core)) ||
             (labels.postfix && !isDirectChild(labels.postfix, labels.valueParent)) ||
             (deltaStat && !isDirectChild(labels.delta, labels.core))) {
-            // The core has a CLASS, not an ID. Native labels are now split into
+            // The core has a CLASS, not an ID. Native labels are split into
             // statNumber + statPostfix, with core stats wrapped once more.
             const core = (container.Children() || []).find(child => hasClass(child, 'miniModifierCore'));
             if (!core) return readBfs(container);
@@ -279,9 +282,8 @@
             if (!isValid(labels.value)) return readBfs(core);
             State.valuePanels.set(container, labels);
         }
-        if (def.key === 'weaponPower' || def.key === 'spirit') {
-            // The engine retains stale delta text after clearing has_delta.
-            if (!hasClass(container, 'has_delta') || !isValid(labels.delta)) return '';
+        if (deltaStat) {
+            if (!isValid(labels.delta)) return '';
             const delta = stripHtml(labels.delta.text || '');
             if (!delta || delta.charAt(0) === '#' || delta.indexOf('{') !== -1) return '';
             if (def.key === 'weaponPower') return delta.endsWith('%') ? delta : delta + '%';
@@ -315,14 +317,14 @@
         return 0;
     }
 
-    function isScoreboardOpen(root) {
+    function isScoreboardOpen(root, hud) {
         if (State.scoreboardEventVisible) return true;
         if (!isValid(root)) return false;
         if (hasClass(root, 'gScoreboardOpen') || hasClass(root, 'ScoreboardOpen') || hasClass(root, 'wants_scoreboard')) {
             return true;
         }
-        const hud = ancestor('Hud') || root;
-        return hasClass(hud, 'gScoreboardOpen') || hasClass(hud, 'ScoreboardOpen') || hasClass(hud, 'wants_scoreboard');
+        const target = isValid(hud) ? hud : root;
+        return hasClass(target, 'gScoreboardOpen') || hasClass(target, 'ScoreboardOpen') || hasClass(target, 'wants_scoreboard');
     }
 
     function onScoreboardToggle(data) {
@@ -352,22 +354,19 @@
     function isGameplayHudShown() {
         const hud = resolveHud();
         if (!isValid(hud)) return false;
-        const ancestors = [];
+        let hasJoinedTeam = false;
         let panel = hud;
-        for (let i = 0; isValid(panel) && i < 50; i++) {
-            ancestors.push(panel);
-            panel = panel.GetParent ? panel.GetParent() : null;
-        }
-        if (panel) return false;
-        // These are the game's own hud.css gates. No stat containers or
-        // labels need to be touched while the gameplay HUD is hidden.
-        if (!ancestors.some(panel => hasClass(panel, 'joined_team'))) return false;
-        for (const panel of ancestors) {
-            if (!isValid(panel) || panel.visible === false || hasClass(panel, 'HudHiddenPanel') ||
+        let steps = 0;
+        for (; isValid(panel) && steps < 50; steps++) {
+            if (panel.visible === false || hasClass(panel, 'HudHiddenPanel') ||
                 hasClass(panel, 'ShowEscapeMenu') || hasClass(panel, 'HudTakeoverEnabled') ||
                 hasClass(panel, 'inPostGame') || hasClass(panel, 'GameStatePostGame') ||
                 hasClass(panel, 'InHideout')) return false;
+            if (!hasJoinedTeam && hasClass(panel, 'joined_team')) hasJoinedTeam = true;
+            panel = panel.GetParent ? panel.GetParent() : null;
         }
+        if (panel || !hasJoinedTeam) return false;
+
         const core = resolveGameplayHud();
         if (!isValid(core) || core.visible === false || hasClass(core, 'HudHiddenPanel')) return false;
         if (!isDirectChild(State.nativeGameplayHud, core)) {
@@ -411,121 +410,114 @@
         return State.sourcePanel;
     }
 
-    function getSourceContainer(source, def) {
-        const now = Date.now();
-        let scope = source;
-        for (const id of STAT_PATHS[def.key]) {
-            const previous = State.sourceScopes.get(id);
-            let next = previous;
-            if (!isDirectChild(next, scope)) {
-                if (previous || State.scopeParents.get(id) !== scope) State.scopeSearchNextMs.set(id, 0);
-                next = null;
-                if (now >= (State.scopeSearchNextMs.get(id) || 0)) {
-                    next = findChild(scope, id);
-                    State.scopeSearchNextMs.set(id, now + DISCOVERY_RETRY_MS);
+    function refreshSourceOwners(source, now) {
+        const checked = {};
+        let changed = false;
+        for (let p = 0; p < SOURCE_PATHS.length; p++) {
+            const path = SOURCE_PATHS[p];
+            let scope = source;
+            for (let i = 0; i < path.length; i++) {
+                const id = path[i];
+                if (!checked[id]) {
+                    const previous = State.sourceScopes.get(id) || null;
+                    let next = previous;
+                    if (!isDirectChild(next, scope)) {
+                        if (previous || State.scopeParents.get(id) !== scope) State.scopeSearchNextMs.set(id, 0);
+                        next = null;
+                        if (now >= (State.scopeSearchNextMs.get(id) || 0)) {
+                            next = findChild(scope, id);
+                            State.scopeSearchNextMs.set(id, now + DISCOVERY_RETRY_MS);
+                        }
+                    }
+                    if (previous !== next) changed = true;
+                    State.sourceScopes.set(id, next);
+                    State.scopeParents.set(id, scope);
+                    checked[id] = true;
                 }
+                scope = State.sourceScopes.get(id);
             }
-            if (previous !== next) {
-                State.sourceContainers.clear(); State.valuePanels.clear(); State.rowSearchNextMs.clear();
-                State.lastContentSig = '';
-            }
-            State.sourceScopes.set(id, next);
-            State.scopeParents.set(id, scope);
-            scope = next;
         }
+        if (changed) {
+            State.sourceContainers.clear();
+            State.valuePanels.clear();
+            State.rowSearchNextMs.clear();
+            State.lastContentSig = '';
+        }
+    }
+
+    function getSourceContainer(def, now) {
+        const owner = State.sourceScopes.get(SOURCE_OWNER[def.key]);
         let container = State.sourceContainers.get(def.key);
-        if (isDirectChild(container, scope)) return container;
+        if (isDirectChild(container, owner)) return container;
         if (container) {
             State.valuePanels.delete(container);
             State.rowSearchNextMs.set(def.key, 0);
         }
         if (now < (State.rowSearchNextMs.get(def.key) || 0)) return null;
         State.rowSearchNextMs.set(def.key, now + DISCOVERY_RETRY_MS);
-        container = findChild(scope, def.id);
+        container = findChild(owner, def.id);
         State.sourceContainers.set(def.key, container);
         return container;
     }
 
-    function ensureOverlay() {
+    function ensureOverlay(contentParts) {
         const parent = resolveGameplayHud();
         if (!isValid(parent)) return null;
-        if (isDirectChild(State.overlay, parent)) return State.overlay;
-        if (isValid(State.overlay)) State.overlay.DeleteAsync(0);
-
-        let overlay = findChild(parent, IDS.overlay);
-        if (!isValid(overlay)) {
-            overlay = $.CreatePanel('Panel', parent, IDS.overlay, { hittest: 'false', hittestchildren: 'false' });
-        }
-
-        // Base container layout
-        overlay.style.horizontalAlign = 'center';
-        overlay.style.verticalAlign = 'center';
-        overlay.style.width = 'fit-children';
-        overlay.style.height = 'fit-children';
-        overlay.style.flowChildren = 'down';
-        overlay.style.padding = '2px 0px';
-        overlay.style.visibility = 'collapse';
-
-        // Pre-build rows for the supported native stats.
-        State.rowPanels.clear();
-        State.rowIcons.clear();
-        State.rowValues.clear();
-
-        for (let s = 0; s < STAT_DEFS.length; s++) {
-            const def = STAT_DEFS[s];
-            const rowId = IDS.rowPrefix + def.key;
-
-            let row = findChild(overlay, rowId);
-            if (!isValid(row)) {
-                row = $.CreatePanel('Panel', overlay, rowId);
-                row.AddClass('ActiveStatsRow');
-                row.style.flowChildren = 'right';
-                row.style.verticalAlign = 'center';
-                row.style.width = 'fit-children';
-                row.style.margin = '2px 0px';
-                row.style.padding = '2px 7px 2px 5px';
-                row.style.borderRadius = '3px';
-                row.style.borderLeft = '2px solid #ffffff30';
-                row.style.backgroundColor = '#000000a6';
-                row.style.transitionProperty = 'background-color';
-                row.style.transitionDuration = '0.15s';
-                row.style.visibility = 'collapse';
-
-                const icon = $.CreatePanel('Panel', row, rowId + '_icon');
-                icon.AddClass('ActiveStatsIcon');
-                icon.AddClass('statIcon');
-                icon.AddClass('PropertiesIcon');
-                icon.AddClass(def.iconClass);
-                icon.style.width = '17px';
-                icon.style.height = '17px';
-                icon.style.verticalAlign = 'center';
-                icon.style.marginRight = '6px';
-                icon.style.backgroundSize = 'contain';
-                icon.style.backgroundRepeat = 'no-repeat';
-                icon.style.backgroundImage = 'url("' + def.svg + '")';
-                icon.style.washColor = '#FFEFD7';
-
-                const val = $.CreatePanel('Label', row, rowId + '_val');
-                val.AddClass('ActiveStatsValue');
-                val.style.fontSize = '14px';
-                val.style.fontWeight = 'bold';
-                val.style.fontFamily = 'sansMono';
-                val.style.textShadow = '0px 1px 3px 2.0 #000000';
-                val.style.color = '#FFEFD7';
-                val.style.verticalAlign = 'center';
-                val.text = '';
+        if (!isDirectChild(State.overlay, parent)) {
+            if (isValid(State.overlay)) State.overlay.DeleteAsync(0);
+            let overlay = findChild(parent, IDS.overlay);
+            if (!isValid(overlay)) {
+                overlay = $.CreatePanel('Panel', parent, IDS.overlay, { hittest: 'false', hittestchildren: 'false' });
             }
-
-            State.rowPanels.set(def.key, row);
-            State.rowIcons.set(def.key, findChild(row, rowId + '_icon'));
-            State.rowValues.set(def.key, findChild(row, rowId + '_val'));
+            overlay.style.visibility = 'collapse';
+            State.rowPanels.clear();
+            State.rowValues.clear();
+            for (let s = 0; s < STAT_DEFS.length; s++) {
+                const def = STAT_DEFS[s];
+                const rowId = IDS.rowPrefix + def.key;
+                let row = findChild(overlay, rowId);
+                if (!isValid(row)) {
+                    row = $.CreatePanel('Panel', overlay, rowId);
+                    row.AddClass('ActiveStatsRow');
+                    row.style.visibility = 'collapse';
+                }
+                State.rowPanels.set(def.key, row);
+                const val = findChild(row, rowId + '_val');
+                if (isValid(val)) State.rowValues.set(def.key, val);
+            }
+            State.overlay = overlay;
+            State.lastLayoutSig = '';
+            State.lastContentSig = '';
+            State.lastVisibleCount = -1;
         }
-
-        State.overlay = overlay;
-        State.lastLayoutSig = '';
-        State.lastContentSig = '';
-        State.lastVisibleCount = -1;
-        return overlay;
+        // Lazily populate icon and value labels only on first active appearance.
+        if (contentParts) {
+            for (let s = 0; s < STAT_DEFS.length; s++) {
+                if (!contentParts[s]) continue;
+                const def = STAT_DEFS[s];
+                if (isValid(State.rowValues.get(def.key))) continue;
+                const row = State.rowPanels.get(def.key);
+                if (!isValid(row)) continue;
+                const rowId = IDS.rowPrefix + def.key;
+                let icon = findChild(row, rowId + '_icon');
+                if (!isValid(icon)) {
+                    icon = $.CreatePanel('Panel', row, rowId + '_icon');
+                    icon.AddClass('ActiveStatsIcon');
+                    icon.AddClass('statIcon');
+                    icon.AddClass('PropertiesIcon');
+                    icon.AddClass(def.iconClass);
+                    icon.style.backgroundImage = 'url("' + def.svg + '")';
+                }
+                let val = findChild(row, rowId + '_val');
+                if (!isValid(val)) {
+                    val = $.CreatePanel('Label', row, rowId + '_val');
+                    val.AddClass('ActiveStatsValue');
+                    val.text = '';
+                }
+                State.rowValues.set(def.key, val);
+            }
+        }
+        return State.overlay;
     }
 
     function removeOverlay() {
@@ -547,11 +539,7 @@
         clearSourceCache();
         resetDiscoveryDeadlines();
         State.rowPanels.clear();
-        State.rowIcons.clear();
         State.rowValues.clear();
-        State.sourceContainers.clear();
-        State.sourceScopes.clear();
-        State.valuePanels.clear();
         State.lastLayoutSig = '';
         State.lastContentSig = '';
         State.lastVisibleCount = -1;
@@ -559,18 +547,18 @@
 
     function updateRow(def, part) {
         const row = State.rowPanels.get(def.key);
-        const icon = State.rowIcons.get(def.key);
         const val = State.rowValues.get(def.key);
-        if (!isValid(row) || !isValid(val)) return;
+        if (!isValid(row)) return;
 
         if (!part) {
             if (row.SetHasClass) {
                 row.SetHasClass('isBuff', false);
                 row.SetHasClass('isDebuff', false);
             }
-            row.style.visibility = 'collapse';
+            if (row.style.visibility !== 'collapse') row.style.visibility = 'collapse';
             return;
         }
+        if (!isValid(val)) return;
 
         const isNeg = (part.indexOf(def.key + '-') === 0);
         const text = part.substring((def.key + '-').length);
@@ -579,19 +567,8 @@
             row.SetHasClass('isBuff', !isNeg);
             row.SetHasClass('isDebuff', isNeg);
         }
-
-        row.style.borderLeftColor = isNeg ? '#ff6e6e' : '#7ae66e';
-
-        if (isValid(icon)) {
-            icon.style.washColor = '#FFEFD7';
-        }
-
-        val.style.color = isNeg ? '#ff6e6e' : '#7ae66e';
-        if (val.text !== text) {
-            val.text = text;
-        }
-
-        row.style.visibility = 'visible';
+        if (val.text !== text) val.text = text;
+        if (row.style.visibility !== 'visible') row.style.visibility = 'visible';
     }
 
     // ---------------------------------------------------------------- main tick
@@ -623,7 +600,7 @@
             }
 
             // Suppress overlay while Scoreboard is open
-            if (isScoreboardOpen(root)) {
+            if (isScoreboardOpen(root, State.hudPanel)) {
                 if (isValid(State.overlay)) {
                     State.overlay.style.visibility = 'collapse';
                 }
@@ -640,28 +617,25 @@
                 State.lastContentSig = '';
             }
 
-            const overlay = ensureOverlay();
-            if (!isValid(overlay)) {
+            const source = resolveSourcePanel();
+            if (!isValid(source)) {
+                if (isValid(State.overlay) && State.lastVisibleCount !== 0) {
+                    State.overlay.style.visibility = 'collapse';
+                }
+                State.lastVisibleCount = 0;
                 State.scheduledTick = $.Schedule(CONFIG.IDLE_POLL_RATE, tick);
                 return;
             }
 
-            const source = resolveSourcePanel();
-            if (!isValid(source)) {
-                if (State.lastVisibleCount !== 0) {
-                    overlay.style.visibility = 'collapse';
-                    State.lastVisibleCount = 0;
-                }
-                State.scheduledTick = $.Schedule(CONFIG.IDLE_POLL_RATE, tick);
-                return;
-            }
+            const now = Date.now();
+            refreshSourceOwners(source, now);
 
             const contentParts = [];
             let visibleCount = 0;
 
             for (let s = 0; s < STAT_DEFS.length; s++) {
                 const def = STAT_DEFS[s];
-                const container = getSourceContainer(source, def);
+                const container = getSourceContainer(def, now);
 
                 let active = false;
                 if (isValid(container)) {
@@ -690,6 +664,19 @@
 
                 visibleCount++;
                 contentParts.push(def.key + (isNeg ? '-' : '+') + displayValue);
+            }
+
+            // Defer creating the overlay tree until at least one modifier is active.
+            if (visibleCount === 0 && !isValid(State.overlay)) {
+                State.lastVisibleCount = 0;
+                State.scheduledTick = $.Schedule(CONFIG.IDLE_POLL_RATE, tick);
+                return;
+            }
+
+            const overlay = ensureOverlay(contentParts);
+            if (!isValid(overlay)) {
+                State.scheduledTick = $.Schedule(CONFIG.IDLE_POLL_RATE, tick);
+                return;
             }
 
             const dynamicMarginTop = CONFIG.BASE_Y - Math.round(Math.max(0, visibleCount - 1) * 12.5);

@@ -173,3 +173,18 @@ test('replaced delta/core labels are rediscovered and reload cancels a zero-valu
     f.create(newCore, '', ['statNumberDelta'], '+9'); weapon.row.AddClass('has_delta');
     f.advance(250); assert.equal(f.find('ActiveStatsRow_weaponPower_val').text, '+9%');
 });
+
+test('overlay and row children are deferred until modifiers become active', () => {
+    const f = fixture();
+    const fire = f.modifier(f.owners.weapon, 'fireRateContainer', '10');
+    fire.row.SetHasClass('shouldShow', false);
+    f.load(); f.advance(600);
+    assert.equal(f.find('ActiveStatsCrosshairOverlay'), null, 'overlay must not be created with zero active modifiers');
+    fire.row.AddClass('shouldShow');
+    f.advance(250);
+    assert.equal(f.find('ActiveStatsRow_fireRate_val').text, '10%');
+    assert.equal(f.find('ActiveStatsRow_clipSize').children.length, 0, 'inactive rows stay unpopulated');
+    f.modifier(f.owners.weapon, 'clipSizeContainer', '6', {postfix: ''});
+    f.advance(900);
+    assert.equal(f.find('ActiveStatsRow_clipSize_val').text, '6');
+});

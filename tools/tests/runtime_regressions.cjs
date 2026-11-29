@@ -269,6 +269,70 @@ for (const [layout, kind, message] of [
     r.$.GetContextPanel = () => page; r.run(file); assert.equal(r.jobs.size, 1);
     page.alive = false; r.advance(); assert.equal(r.jobs.size, 0);
 }
+// Async GC acknowledgement completes on tick without flickering the button, and bot rows are ignored.
+{
+    const page = new Panel('CitadelPostGameNew', ['PageVisible', 'CanCommendPlayers', 'SelectedScreen_MVP'], 'CitadelPostGameNew');
+    const carousel = page.add(new Panel('ScreensCarousel'));
+    const mvp = carousel.add(new Panel('MVPScreen', [], 'CitadelPostGameProgressMVP'));
+    mvp.add(new Panel('MatchID')).text = 'Match 456';
+    const autoBtn = mvp.add(new Panel('AutoCommendMVP', ['AutoCommendStyle']));
+    const screen = carousel.add(new Panel('ScoreboardScreen'));
+    const scoreboard = screen.add(new Panel('Scoreboard'));
+    const team = scoreboard.add(new Panel('TeamPlayers'));
+    const addCommendButton = row => row.add(new Panel('', ['CommendContainer'])).add(new Panel('CommendPlayerButton'));
+    const ally = team.add(new Panel('', ['Player']));
+    addCommendButton(ally);
+    const bot = team.add(new Panel('', ['Player', 'botplayer']));
+    addCommendButton(bot);
+    const playAgain = page.add(new Panel('PlayAgainButton'));
+    const r = runtime(page);
+    r.run('Commend-Everyone-Button/panorama/scripts/auto_commend.js');
+    assert.equal(autoBtn.style.visibility, 'visible');
+    r.sandbox.CommendAll();
+    assert.equal(autoBtn.style.visibility, 'collapse', 'button hides while activations run');
+    r.advance(); r.advance();
+    assert.equal(r.events.length, 1, 'bot rows must not be activated');
+    assert.equal(page.BHasClass('AutoCommendCompleted'), false, 'still waiting for async CommendedPlayer');
+    assert.equal(autoBtn.style.visibility, 'collapse', 'button stays hidden during GC acknowledgement window');
+    ally.AddClass('CommendedPlayer');
+    r.advance();
+    assert.equal(page.BHasClass('AutoCommendCompleted'), true, 'tick finalizes once async CommendedPlayer arrives');
+    assert.equal(autoBtn.style.visibility, 'collapse');
+    assert.equal(playAgain.style.visibility, 'visible', 'PlayAgainButton returns once completed');
+}
+// Good Game and Well Played avoid broad tree walks and suspend while hidden.
+{
+    const hud = new Panel('Hud'), core = hud.add(new Panel('', ['HudCore']));
+    const deadHud = core.add(new Panel('gameplay_hud_dead'));
+    deadHud.visible = false;
+    deadHud.add(new Panel('respawn_timer')).add(new Panel('', ['respawn_number']));
+    const context = core.add(new Panel('hud_modifiers'));
+    let broadClassWalks = 0;
+    const origWalk = hud.FindChildrenWithClassTraverse.bind(hud);
+    hud.FindChildrenWithClassTraverse = name => { broadClassWalks++; return origWalk(name); };
+    const r = runtime(context);
+    r.runLayout('Good-Game-After-Death/panorama/layout/hud_modifiers.xml');
+    for (let i = 0; i < 5; i++) r.advance();
+    assert.equal(broadClassWalks, 0, 'Good Game must never traverse Hud for RespawnTimer while alive');
+    context.alive = false; r.advance();
+}
+{
+    const hud = new Panel('Hud', ['InHideout']), core = hud.add(new Panel('', ['HudCore']));
+    const context = core.add(new Panel('damage_impact'));
+    const info = context.add(new Panel('damageImpactInfo'));
+    let childChecks = 0;
+    info.GetChildCount = () => { childChecks++; return 0; };
+    const r = runtime(context);
+    r.runLayout('Well-Played-On-Kill/panorama/layout/hud_damage_impact.xml');
+    assert.equal(r.advance(), 1.0, 'Well Played idles at 1.0s while in hideout');
+    assert.equal(childChecks, 0, 'Well Played skips damageImpactInfo reads while suspended');
+    hud.RemoveClass('InHideout');
+    assert.equal(r.advance(), 1.0, 'idle timer wakes up once before switching to 20Hz');
+    assert.equal(childChecks, 1);
+    assert.equal(r.advance(), 0.05, 'Well Played polls at 20Hz during active combat');
+    assert.equal(childChecks, 2);
+    context.alive = false; r.advance();
+}
 async function bridgeTest() {
     const source = fs.readFileSync(path.join(root, 'Anti-Toxic-Chat/worker/src/bridge.js'), 'utf8');
     const module = vm.createContext({}); vm.runInContext(source.replace('export const BRIDGE_HTML', 'globalThis.html'), module);
