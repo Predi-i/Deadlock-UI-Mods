@@ -84,14 +84,19 @@ class Publisher(GameBananaUploader):
     def authenticate(self):
         self.session.headers.pop("Authorization", None)
         self.session.cookies.clear()
-        resp = self._request("POST", "https://gamebanana.com/apiv11/Member/Authenticate",
-                             json={"_sUsername": self.username, "_sPassword": self.password})
+        resp = self.session.post(f"{UPDATE_API}/Member/Authenticate",
+                                 json={"_sUsername": self.username, "_sPassword": self.password},
+                                 timeout=30)
         try:
             data = resp.json()
         except ValueError:
-            raise RuntimeError("GameBanana authentication returned a non-JSON response") from None
-        if isinstance(data, dict) and data.get("_sErrorCode"):
-            raise RuntimeError("GameBanana authentication rejected: " + str(data["_sErrorCode"]))
+            data = {}
+        if resp.status_code >= 400 or (isinstance(data, dict) and data.get("_sErrorCode")):
+            err_code = data.get("_sErrorCode") if isinstance(data, dict) else f"HTTP_{resp.status_code}"
+            err_data = data.get("_aErrorData") if isinstance(data, dict) and isinstance(data.get("_aErrorData"), dict) else {}
+            verify = err_data.get("_sVerificationMethod")
+            detail = f" ({verify})" if verify else ""
+            raise RuntimeError(f"GameBanana authentication rejected: {err_code}{detail}")
         token = data.get("_sToken") or data.get("token") if isinstance(data, dict) else None
         if token:
             self.session.headers["Authorization"] = f"Bearer {token}"
@@ -379,20 +384,10 @@ def authenticate_publisher(publisher):
     if not access.get("_aAccess", {}).get("Update_Add"):
         ui = publisher.api("Member/UiConfig", update=True)
         member = ui.get("_aMember") if isinstance(ui, dict) and isinstance(ui.get("_aMember"), dict) else {}
-        edit_resp = publisher.session.get(f"{GB_BASE}/mods/edit/{publisher.mod_id}", headers={"accept": "text/html"}, timeout=30)
-        v13_resp = publisher.session.post(f"{UPDATE_API}/Member/Authenticate",
-                                          json={"_sUsername": publisher.username, "_sPassword": publisher.password}, timeout=30)
-        try:
-            v13_data = v13_resp.json()
-        except ValueError:
-            v13_data = {}
-        err_data = v13_data.get("_aErrorData") if isinstance(v13_data, dict) and isinstance(v13_data.get("_aErrorData"), dict) else {}
         raise RuntimeError(
             "Authenticated account cannot add updates to this GameBanana submission "
             f"(auth={getattr(publisher, 'auth_info', {})}, logged_in={ui.get('_bIsLoggedIn') if isinstance(ui, dict) else None}, "
-            f"member={member.get('_idRow')}, edit_status={edit_resp.status_code}, has_sdpid={'sdpid' in edit_resp.text}, "
-            f"v13_status={v13_resp.status_code}, v13_err={v13_data.get('_sErrorCode') if isinstance(v13_data, dict) else None}, "
-            f"v13_fields={sorted(err_data.keys())}, v13_verify={err_data.get('_sVerificationMethod')})"
+            f"member={member.get('_idRow')})"
         )
 
 
