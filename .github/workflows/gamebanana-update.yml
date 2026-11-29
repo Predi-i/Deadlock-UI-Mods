@@ -26,6 +26,19 @@ on:
       version:
         description: Override automatic GB version increment (for example 1.1)
         type: string
+      note:
+        description: Optional extra GameBanana changelog entry
+        type: string
+        default: ''
+      note_category:
+        description: Category for the optional extra changelog entry
+        type: choice
+        default: Optimization
+        options:
+          - Optimization
+          - Improvement
+          - Bugfix
+          - Addition
       dry_run:
         description: Verify version, archives and GameBanana form without publishing
         type: boolean
@@ -46,6 +59,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       SELECTED_MOD: ${{ inputs.mod }}
       SELECTED_VERSION: ${{ inputs.version }}
+      SELECTED_NOTE: ${{ inputs.note }}
+      SELECTED_NOTE_CATEGORY: ${{ inputs.note_category }}
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +77,7 @@ jobs:
           GB_PASSWORD: ${{ secrets.GB_PASSWORD }}
         run: |
           args=()
+          if [[ -n "$SELECTED_NOTE" ]]; then args+=(--note "$SELECTED_NOTE" --note-category "$SELECTED_NOTE_CATEGORY"); fi
           if [[ "$DRY_RUN" == 'true' ]]; then args+=(--dry-run); fi
           python tools/gamebanana_api.py --mod "$SELECTED_MOD" --version "$SELECTED_VERSION" "${args[@]}"
       - name: Notify acknowledged GameBanana publication

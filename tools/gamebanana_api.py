@@ -309,12 +309,16 @@ class Publisher(GameBananaUploader):
                 time.sleep(10)
         return None
 
-    def add_update(self, version, file_ids):
+    def add_update(self, version, file_ids, extra_note="", note_cat="Optimization"):
         existing = self.find_update(version, file_ids)
         if existing:
             return existing
+        changelog = [{"text": NOTE, "cat": "Improvement"}]
+        cleaned = (extra_note or "").strip()
+        if cleaned:
+            changelog.append({"text": cleaned, "cat": note_cat or "Optimization"})
         payload = {"_sName": "Game compatibility update", "_sVersion": version,
-                   "_sText": "", "_aChangeLog": [{"text": NOTE, "cat": "Improvement"}],
+                   "_sText": "", "_aChangeLog": changelog,
                    "_aFileRowIds": file_ids, "_bIsSignificant": False}
         data = self.api(f"Mod/{self.mod_id}/Update", "POST", payload, update=True)
         update_id = data.get("_idRow") if isinstance(data, dict) else None
@@ -327,7 +331,7 @@ class Publisher(GameBananaUploader):
         return update_id
 
 
-def finish_update(publisher, repository, release, reservation, version, file_ids):
+def finish_update(publisher, repository, release, reservation, version, file_ids, extra_note="", note_cat="Optimization"):
     if reservation.get("add_update_started"):
         if set(reservation.get("file_ids", [])) != set(file_ids):
             raise RuntimeError("Reserved Add Update files changed; reconcile the publication first")
@@ -339,6 +343,8 @@ def finish_update(publisher, repository, release, reservation, version, file_ids
     # workflow run to POST the same update while the read API is still cached.
     store_record(repository, release["tag"], "gamebanana-progress.json",
                  {**reservation, "add_update_started": True, "file_ids": file_ids})
+    if extra_note:
+        return publisher.add_update(version, file_ids, extra_note=extra_note, note_cat=note_cat)
     return publisher.add_update(version, file_ids)
 
 
@@ -353,7 +359,7 @@ def authenticate_publisher(publisher):
         raise RuntimeError("Authenticated account cannot add updates to this GameBanana submission")
 
 
-def publish(repository, mod, override="", dry_run=False, automatic_css=False, expected_base=None):
+def publish(repository, mod, override="", dry_run=False, automatic_css=False, expected_base=None, extra_note="", note_cat="Optimization"):
     if mod not in CATALOG or not CATALOG[mod]["gamebanana_id"]:
         raise ValueError("This mod has no verified GameBanana submission in the catalog")
     manifest = json.loads((ROOT / "tools/upstream.json").read_text(encoding="utf-8"))
@@ -401,7 +407,7 @@ def publish(repository, mod, override="", dry_run=False, automatic_css=False, ex
             reservation = {"hashes": release["hashes"], "version": version, "previous_version": metadata.get("_sVersion")}
             store_record(repository, release["tag"], "gamebanana-progress.json", reservation)
         file_ids = publisher.register_files(archives, version, allow_upload=not reservation.get("add_update_started"))
-        update_id = finish_update(publisher, repository, release, reservation, version, file_ids)
+        update_id = finish_update(publisher, repository, release, reservation, version, file_ids, extra_note=extra_note, note_cat=note_cat)
         store_record(repository, release["tag"], "gamebanana-published.json",
                      {"mod": mod, "hashes": release["hashes"], "version": version, "update_id": update_id,
                       "file_ids": file_ids, "gamebanana_id": publisher.mod_id,
@@ -414,11 +420,13 @@ def main():
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY"))
     parser.add_argument("--mod", required=True)
     parser.add_argument("--version", default="")
+    parser.add_argument("--note", default="")
+    parser.add_argument("--note-category", default="Optimization", choices=("Optimization", "Improvement", "Bugfix", "Addition"))
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if not args.repository:
         parser.error("Specify the GitHub repository")
-    publish(args.repository, args.mod, args.version, args.dry_run)
+    publish(args.repository, args.mod, args.version, args.dry_run, extra_note=args.note, note_cat=args.note_category)
 
 
 if __name__ == "__main__":

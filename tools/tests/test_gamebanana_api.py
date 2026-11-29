@@ -354,6 +354,16 @@ class GameBananaApiTests(unittest.TestCase):
         self.assertEqual(files[0], previous[0])
         self.assertEqual(files[1][2]['value'], '100')
 
+    def test_add_update_appends_optional_changelog_note(self):
+        publisher = api.Publisher('fixture', 'fixture', 718536)
+        with patch.object(publisher, 'find_update', return_value=None), patch.object(publisher, 'api', return_value={'_idRow': 77}) as request:
+            self.assertEqual(publisher.add_update('1.3', [200], extra_note='Performance optimizations.', note_cat='Optimization'), 77)
+        changelog = request.call_args.args[2]['_aChangeLog']
+        self.assertEqual(changelog, [
+            {'text': api.NOTE, 'cat': 'Improvement'},
+            {'text': 'Performance optimizations.', 'cat': 'Optimization'},
+        ])
+
 
 if __name__ == '__main__':
     unittest.main()
