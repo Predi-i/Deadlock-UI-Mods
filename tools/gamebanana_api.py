@@ -84,7 +84,7 @@ class Publisher(GameBananaUploader):
     def authenticate(self):
         self.session.headers.pop("Authorization", None)
         self.session.cookies.clear()
-        resp = self._request("POST", f"{UPDATE_API}/Member/Authenticate",
+        resp = self._request("POST", "https://gamebanana.com/apiv11/Member/Authenticate",
                              json={"_sUsername": self.username, "_sPassword": self.password})
         try:
             data = resp.json()
@@ -99,7 +99,7 @@ class Publisher(GameBananaUploader):
             "keys": sorted(data.keys()) if isinstance(data, dict) else [],
             "status": data.get("_sStatus") if isinstance(data, dict) else None,
             "has_token": bool(token),
-            "cookies": [(c.name, c.domain, c.path) for c in self.session.cookies],
+            "cookies": [(c.name, c.domain, c.path, c.secure) for c in self.session.cookies],
         }
 
     def metadata(self):
