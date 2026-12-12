@@ -11,6 +11,20 @@ import gamebanana_api as api
 
 
 class GameBananaApiTests(unittest.TestCase):
+    def test_password_success_and_cookies_do_not_prove_a_signed_in_session(self):
+        publisher = api.Publisher('fixture', 'fixture', 656390)
+        login = MagicMock(status_code=200)
+        login.json.return_value = {'_sStatus': 'SUCCESS', '_idRow': 5107678, '_sUsername': 'fixture'}
+        publisher.session.cookies.set('sess', 'fixture', domain='.gamebanana.com')
+
+        with patch.object(publisher.session, 'post', return_value=login), \
+                patch.object(publisher.session.cookies, 'clear'), \
+                patch.object(publisher, 'api', return_value={'_bIsLoggedIn': False}) as request:
+            with self.assertRaisesRegex(RuntimeError, 'GameBanana session is signed out'):
+                api.authenticate_publisher(publisher)
+
+        request.assert_called_once_with('Member/UiConfig', update=True)
+
     def test_external_gb_version_change_blocks_automatic_css_before_authentication_or_mutation(self):
         mod = 'Show-Nicknames-In-TopBar'
         release = {'tag': 'fixture', 'hashes': {'fixture': 'hash'}}
@@ -208,7 +222,9 @@ class GameBananaApiTests(unittest.TestCase):
             with patch.object(api, 'ROOT', root), patch.object(api, 'read_releases'), patch.object(api, 'latest', return_value={mod: release}), patch.object(api, 'hashes', return_value=release['hashes']), patch.object(api, 'download_record', return_value=None), patch.object(api, 'gh'), patch.object(api, 'verify_archives'), patch.object(api, 'store_record') as store, patch.object(api, 'Publisher') as factory:
                 publisher = factory.return_value
                 publisher.metadata.return_value = {'_sVersion': '1.4'}
-                publisher.api.return_value = {'_aAccess': {'Update_Add': True}}
+                publisher.api.side_effect = [
+                    {'_bIsLoggedIn': True}, {'_aAccess': {'Update_Add': True}},
+                ]
                 api.publish('fixture/repo', mod, dry_run=True)
         publisher.authenticate.assert_called_once()
         publisher.verify_edit_form.assert_called_once()

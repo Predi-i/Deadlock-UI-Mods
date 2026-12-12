@@ -52,7 +52,7 @@ def eligibility(repository, mod, releases, manifest):
     return {"mod": mod, "publish": True, "baseline": base["receipt"]}, "Only tracked native base CSS differs from the last GB publication"
 
 
-def plan(repository):
+def plan(repository, *, dispatch_builds=True):
     releases = read_releases(repository)
     manifest = json.loads((ROOT / "tools/upstream.json").read_text(encoding="utf-8"))
     tasks, needs_build = [], False
@@ -64,7 +64,7 @@ def plan(repository):
         needs_build |= reason == "Waiting for matching compiled release"
     # GITHUB_TOKEN pushes do not trigger push workflows. Acceptance dispatches
     # the first build; a scheduled check retries failed dispatch/build attempts.
-    if needs_build and os.environ.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"):
+    if dispatch_builds and needs_build and os.environ.get("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"):
         gh("workflow", "run", "mod-releases.yml", "--repo", repository, "--ref", "main")
     return tasks
 
@@ -96,7 +96,10 @@ def main():
     if not args.repository:
         parser.error("Specify the GitHub repository")
     if args.operation == "plan":
-        result = {"include": plan(args.repository)}
+        tasks = plan(args.repository)
+        if os.environ.get("GAMEBANANA_PUBLISHER") == "local":
+            tasks = [task for task in tasks if not task["publish"]]
+        result = {"include": tasks}
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
                 stream.write("matrix=" + json.dumps(result) + "\n")
@@ -113,6 +116,9 @@ def main():
             print("Automatic publication skipped: " + reason)
             return
         if task["publish"]:
+            if os.environ.get("GAMEBANANA_PUBLISHER") == "local":
+                print("Automatic publication is assigned to the local browser publisher")
+                return
             publish(args.repository, args.mod, automatic_css=True, expected_base=task["baseline"])
         if not notify_published(args.repository, args.mod):
             raise RuntimeError("Publication succeeded but Discord delivery was not acknowledged; notification remains retryable")

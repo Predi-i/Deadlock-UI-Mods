@@ -62,6 +62,7 @@ jobs:
       SELECTED_NOTE: ${{ inputs.note }}
       SELECTED_NOTE_CATEGORY: ${{ inputs.note_category }}
       DRY_RUN: ${{ inputs.dry_run }}
+      GAMEBANANA_PUBLISHER: ${{ vars.GAMEBANANA_PUBLISHER }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,6 +77,10 @@ jobs:
           GB_USERNAME: ${{ secrets.GB_USERNAME }}
           GB_PASSWORD: ${{ secrets.GB_PASSWORD }}
         run: |
+          if [[ "$GAMEBANANA_PUBLISHER" == 'local' ]]; then
+            echo '::error::GameBanana publication is assigned to the local browser publisher. See tools/UPDATING.md.'
+            exit 1
+          fi
           args=()
           if [[ -n "$SELECTED_NOTE" ]]; then args+=(--note "$SELECTED_NOTE" --note-category "$SELECTED_NOTE_CATEGORY"); fi
           if [[ "$DRY_RUN" == 'true' ]]; then args+=(--dry-run); fi

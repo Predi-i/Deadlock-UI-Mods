@@ -31,6 +31,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          GAMEBANANA_PUBLISHER: ${{ vars.GAMEBANANA_PUBLISHER }}
         run: python tools/gamebanana_auto_css.py plan
   publish:
     name: GameBanana ${{ matrix.mod }}
@@ -47,6 +48,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       GH_TOKEN: ${{ github.token }}
+      GAMEBANANA_PUBLISHER: ${{ vars.GAMEBANANA_PUBLISHER }}
       SELECTED_MOD: ${{ matrix.mod }}
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_UI_MODS_WEBHOOK_URL }}
       DISCORD_CHANNEL_ID: ${{ vars.DISCORD_UI_MODS_CHANNEL_ID }}

@@ -1,6 +1,7 @@
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +11,19 @@ import gamebanana_queue as queue
 
 
 class AutoCssPublicationTests(unittest.TestCase):
+    def test_local_ownership_keeps_discord_retries_on_hosted_actions(self):
+        publication = {"mod": "Old-Progress-Bars", "publish": True}
+        notification = {"mod": "Active-Stats", "publish": False}
+        with tempfile.TemporaryDirectory() as folder:
+            output = pathlib.Path(folder) / "output"
+            with patch.object(auto, "plan", return_value=[publication, notification]), \
+                    patch.object(sys, "argv", ["gamebanana_auto_css.py", "plan", "--repository", "test/repo"]), \
+                    patch.dict(auto.os.environ, {"GAMEBANANA_PUBLISHER": "local", "GITHUB_OUTPUT": str(output)}):
+                auto.main()
+            matrix, changed = output.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(json.loads(matrix.removeprefix("matrix=")), {"include": [notification]})
+        self.assertEqual(changed, "changed=true")
+
     def fixture(self):
         mod = 'Show-Nicknames-In-TopBar'
         record = {'mod': mod, 'commit': 'new', 'hashes': {'mod': 'new'}, 'tag': 'new', 'assets': [], 'url': 'https://example.invalid/new'}

@@ -50,9 +50,10 @@ Native resource synchronization and offline HUD lookup checks are documented in
 The submissions above are on [GameBanana](https://gamebanana.com/members/5107678).
 Catalog mods have separate [GitHub Releases](https://github.com/Predi-i/Deadlock-UI-Mods/releases),
 named for each mod. Native updates first arrive in a review PR; merging changed
-mod sources into `main` builds their individual releases. GameBanana publication
-is a separate manual action with a mod dropdown, automatic version increment and
-an Add Update API record. Setup and publication checkpoints are described in
+mod sources into `main` builds their individual releases. The GameBanana
+publisher supports reviewed updates and automatic publication of eligible
+native base CSS releases, including through a signed-in local browser profile.
+Setup and publication checkpoints are described in
 [tools/UPDATING.md](tools/UPDATING.md).
 
 ## ⚙️ Build & Installation

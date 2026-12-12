@@ -55,6 +55,8 @@ def verify_archives(mod, release, folder):
 
 
 class Publisher(GameBananaUploader):
+    signed_out_help = "The password API did not establish a session. Use the local browser publisher if hosted login is blocked."
+
     def _request(self, method, url, **kwargs):
         kwargs.pop("max_retries", None)
         try:
@@ -82,15 +84,20 @@ class Publisher(GameBananaUploader):
         return data
 
     def authenticate(self):
+        if not self.username or not self.password:
+            raise ValueError("Configure GB_USERNAME and GB_PASSWORD in GitHub Secrets")
         self.session.headers.pop("Authorization", None)
         self.session.cookies.clear()
-        resp = self.session.post(f"{UPDATE_API}/Member/Authenticate",
-                                 json={"_sUsername": self.username, "_sPassword": self.password},
-                                 timeout=30)
+        try:
+            resp = self.session.post(f"{UPDATE_API}/Member/Authenticate",
+                                     json={"_sUsername": self.username, "_sPassword": self.password},
+                                     timeout=30)
+        except requests.RequestException:
+            raise RuntimeError("Could not reach GameBanana to sign in") from None
         try:
             data = resp.json()
         except ValueError:
-            data = {}
+            raise RuntimeError(f"GameBanana authentication returned a non-JSON response (HTTP {resp.status_code})") from None
         if resp.status_code >= 400 or (isinstance(data, dict) and data.get("_sErrorCode")):
             err_code = data.get("_sErrorCode") if isinstance(data, dict) else f"HTTP_{resp.status_code}"
             err_data = data.get("_aErrorData") if isinstance(data, dict) and isinstance(data.get("_aErrorData"), dict) else {}
@@ -100,12 +107,6 @@ class Publisher(GameBananaUploader):
         token = data.get("_sToken") or data.get("token") if isinstance(data, dict) else None
         if token:
             self.session.headers["Authorization"] = f"Bearer {token}"
-        self.auth_info = {
-            "keys": sorted(data.keys()) if isinstance(data, dict) else [],
-            "status": data.get("_sStatus") if isinstance(data, dict) else None,
-            "has_token": bool(token),
-            "cookies": [(c.name, c.domain, c.path, c.secure) for c in self.session.cookies],
-        }
 
     def metadata(self):
         return self.api(f"Mod/{self.mod_id}?_csvProperties=_sVersion,_sText,_aCredits,_aPreviewMedia,_sLicense")
@@ -374,24 +375,21 @@ def finish_update(publisher, repository, release, reservation, version, file_ids
     return publisher.add_update(version, file_ids)
 
 
+def signed_in(publisher):
+    ui = publisher.api("Member/UiConfig", update=True)
+    return isinstance(ui, dict) and ui.get("_bIsLoggedIn") is True
+
+
 def authenticate_publisher(publisher):
-    if not publisher.username or not publisher.password:
-        raise ValueError("Configure GB_USERNAME and GB_PASSWORD in GitHub Secrets")
     publisher.authenticate()
-    if not publisher.session.headers.get("Authorization") and not publisher.session.cookies:
-        raise RuntimeError("GameBanana authentication was not acknowledged")
+    if not signed_in(publisher):
+        raise RuntimeError("GameBanana session is signed out. " + publisher.signed_out_help)
     access = publisher.api(f"Mod/{publisher.mod_id}/Config", update=True)
     if not access.get("_aAccess", {}).get("Update_Add"):
-        ui = publisher.api("Member/UiConfig", update=True)
-        member = ui.get("_aMember") if isinstance(ui, dict) and isinstance(ui.get("_aMember"), dict) else {}
-        raise RuntimeError(
-            "Authenticated account cannot add updates to this GameBanana submission "
-            f"(auth={getattr(publisher, 'auth_info', {})}, logged_in={ui.get('_bIsLoggedIn') if isinstance(ui, dict) else None}, "
-            f"member={member.get('_idRow')})"
-        )
+        raise RuntimeError("The signed-in GameBanana account cannot add updates to this submission")
 
 
-def publish(repository, mod, override="", dry_run=False, automatic_css=False, expected_base=None, extra_note="", note_cat="Optimization"):
+def publish(repository, mod, override="", dry_run=False, automatic_css=False, expected_base=None, extra_note="", note_cat="Optimization", *, publisher_factory=None):
     if mod not in CATALOG or not CATALOG[mod]["gamebanana_id"]:
         raise ValueError("This mod has no verified GameBanana submission in the catalog")
     manifest = json.loads((ROOT / "tools/upstream.json").read_text(encoding="utf-8"))
@@ -402,7 +400,11 @@ def publish(repository, mod, override="", dry_run=False, automatic_css=False, ex
         raise ValueError("Wait for a successful compiled release matching current main sources")
     done = download_record(repository, release, "gamebanana-published.json")
     logger.setLevel(logging.WARNING)
-    publisher = Publisher(os.environ.get("GB_USERNAME", ""), os.environ.get("GB_PASSWORD", ""), CATALOG[mod]["gamebanana_id"])
+    mod_id = CATALOG[mod]["gamebanana_id"]
+    if publisher_factory is None:
+        publisher = Publisher(os.environ.get("GB_USERNAME", ""), os.environ.get("GB_PASSWORD", ""), mod_id)
+    else:
+        publisher = publisher_factory(mod_id)
     if done and done.get("hashes") == release["hashes"] and done.get("update_id"):
         if not automatic_css:
             publisher.repair_publication(done, dry_run)

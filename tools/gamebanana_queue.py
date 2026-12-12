@@ -89,12 +89,17 @@ def notify(repository, queue):
         size += len(line)
     if batch:
         chunks.append(batch)
+    if os.environ.get("GAMEBANANA_PUBLISHER") == "local":
+        publisher_help = ("Preview the mod with the local browser publisher:\n"
+                          f"https://github.com/{repository}/blob/HEAD/tools/UPDATING.md#local-browser-publisher")
+    else:
+        publisher_help = ("Choose a mod in the Publish GameBanana update action:\n"
+                          f"https://github.com/{repository}/actions/workflows/gamebanana-update.yml")
     for batch in chunks:
+        items = "".join(line for _, line in batch)
         content = ("Compiled UI Mods are ready for GameBanana publication.\n"
                    "Publication of these releases is not confirmed. Check existing GB downloads before publishing.\n"
-                   "Choose a mod in the Publish GameBanana update action:\n"
-                   f"https://github.com/{repository}/actions/workflows/gamebanana-update.yml" +
-                   "".join(line for _, line in batch))
+                   f"{publisher_help}{items}")
         if not send(content):
             return
         for item, _ in batch:

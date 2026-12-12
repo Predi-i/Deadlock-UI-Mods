@@ -178,6 +178,50 @@ does not upload archives or create another Add Update. Preview shows the propose
 correction without editing. Repairs stop if a newer GB version exists or the
 stored receipt does not match the live update/files.
 
+### Local browser publisher
+
+Use the local publisher when the hosted runner cannot establish a GameBanana
+session. It uses a dedicated Edge profile signed in through the GameBanana
+website. Keep this profile outside the Git checkout and use the same Windows
+account for sign-in, preview and the scheduled task.
+
+Use a separate, clean clone of the GitHub default branch for publication. In
+that clone, install the Python dependencies and sign in through the visible
+Edge window. Use a GameBanana account allowed to add updates to the submissions.
+
+```powershell
+python -m pip install requests beautifulsoup4 playwright
+$gbProfilePath = Join-Path $env:LOCALAPPDATA 'Deadlock-UI-Mods\GameBanana'
+$repo = 'Predi-i/Deadlock-UI-Mods'
+python tools/gamebanana_local.py --profile $gbProfilePath login
+python tools/gamebanana_local.py --profile $gbProfilePath --repository $repo update --mod Old-Progress-Bars
+```
+
+The second command previews the compiled release and authenticated form.
+Select a mod with a matching compiled release. If it is already acknowledged,
+the preview checks whether its current GameBanana publication needs repair.
+
+After both workflows with local publisher support are on the default branch and
+any old publication jobs have finished, set the repository variable
+`GAMEBANANA_PUBLISHER` to `local`. Hosted Actions continue to plan releases,
+dispatch build retries and deliver acknowledged Discord notifications. The
+Windows task publishes eligible native base CSS changes once an hour while the
+Windows user is signed in. It fast-forwards its clone before checking the queue
+and writes the most recent run to `publisher.log` in the dedicated profile.
+
+```powershell
+gh variable set GAMEBANANA_PUBLISHER --body local --repo $repo
+.\tools\gamebanana_local_task.ps1 -Install -BrowserProfile $gbProfilePath -Repository $repo
+```
+
+Use one Windows publication host and the same profile for scheduled and manual
+publication. To apply a reviewed update, use `update --mod <mod> --apply`, with
+the same `--profile` and `--repository` arguments. The optional version and
+changelog arguments match the hosted publisher. A signed-out error means the
+profile needs another interactive `login`. To switch back to hosted
+publication, stop the Windows task and remove the repository variable after
+the active run exits.
+
 ### Repository setup
 
 After configuring Discord, run **Test Discord developer webhook**. It sends one

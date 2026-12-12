@@ -29,6 +29,7 @@ jobs:
       - name: Report ready mods and notify once per compiled source
         continue-on-error: true
         env:
+          GAMEBANANA_PUBLISHER: ${{ vars.GAMEBANANA_PUBLISHER }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_UI_MODS_WEBHOOK_URL }}
           DISCORD_CHANNEL_ID: ${{ vars.DISCORD_UI_MODS_CHANNEL_ID }}
           DISCORD_ROLE_ID: ${{ vars.DISCORD_UI_MODS_ROLE_ID }}
