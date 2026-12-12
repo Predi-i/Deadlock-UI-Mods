@@ -47,11 +47,13 @@ if ($LASTEXITCODE -ne 0 -or $branch -cne $defaultBranch) {
 }
 
 $log = Join-Path $profilePath 'publisher.log'
-Set-Content -LiteralPath $log -Value ("GameBanana publication check " + (Get-Date -Format o))
-# Native commands use stderr for routine Git output as well as errors.
+Set-Content -LiteralPath $log -Encoding utf8 -Value ("GameBanana publication check " + (Get-Date -Format o))
+# Write both native streams in the same encoding in Windows PowerShell.
 $ErrorActionPreference = 'Continue'
-git -C $checkout pull --ff-only origin $defaultBranch *>> $log
+git -C $checkout pull --quiet --ff-only origin $defaultBranch 2>&1 |
+    ForEach-Object { $_.ToString() } | Out-File -LiteralPath $log -Encoding utf8 -Append
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Set-Location -LiteralPath $checkout
-& $Python -u tools/gamebanana_local.py --profile $profilePath --repository $Repository auto --apply *>> $log
+& $Python -u tools/gamebanana_local.py --profile $profilePath --repository $Repository auto --apply 2>&1 |
+    ForEach-Object { $_.ToString() } | Out-File -LiteralPath $log -Encoding utf8 -Append
 exit $LASTEXITCODE
