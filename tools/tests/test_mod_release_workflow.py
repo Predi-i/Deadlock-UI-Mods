@@ -20,6 +20,14 @@ def release_record(mod, hashes, draft=False):
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
+    def test_arcade_uses_configured_sources_and_keeps_archive_identity(self):
+        mod = releases.DL_ARCADE
+        self.assertEqual(releases.release_plan(releases.CATALOG[mod]["sources"]), [
+            {"mod": "Minigames", "name": mod, "first_alert": None},
+        ])
+        self.assertEqual(releases.arcade_release_config()[1],
+                         b"https://dl-arcade-cloudflare.predi-i.workers.dev")
+
     def test_hash_covers_non_panorama_assets_and_ignores_line_ending_changes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)

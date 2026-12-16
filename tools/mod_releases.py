@@ -1,11 +1,13 @@
 """Plan separate mod releases and retain publication checkpoints outside main."""
 import argparse
 import hashlib
+import io
 import json
 import os
 import pathlib
 import re
 import subprocess
+import zipfile
 
 from package_releases import CONTENT_ROOTS, release_plan, prepare_source
 
@@ -14,6 +16,9 @@ CATALOG = json.loads((ROOT / "tools/release_catalog.json").read_text(encoding="u
 MARKER = re.compile(r"<!-- mod-release:(\{[^\n]+\}) -->")
 TEXT_ASSETS = {".xml", ".css", ".js", ".svg", ".vsvg", ".json", ".html", ".txt",
                ".vtex", ".vsndevts", ".vmat", ".vmdl", ".vpcf", ".cfg", ".vdf", ".lua"}
+DL_ARCADE = "DL-Arcade-Cloudflare"
+ARCADE_VERSION = rb'\bconst MG_VERSION = "(\d+(?:\.\d+){1,2})";'
+ARCADE_ENDPOINT = rb'\bconst BASE_URL = "(https://[^/"\s]+)";'
 
 
 def gh(*args):
@@ -80,12 +85,45 @@ def selection(releases, commit, chosen=None):
     return selected
 
 
+def arcade_release_config():
+    source, = CATALOG[DL_ARCADE]["sources"]
+    scripts = ROOT / source / "panorama/scripts"
+    version = re.findall(ARCADE_VERSION, (scripts / "mg_ui.js").read_bytes())
+    endpoint = re.findall(ARCADE_ENDPOINT, (scripts / "mg_net.js").read_bytes())
+    if len(version) != 1 or len(endpoint) != 1:
+        raise ValueError("DL Arcade release sources must specify MG_VERSION and an HTTPS BASE_URL")
+    return version[0].decode("ascii"), endpoint[0]
+
+
+def verify_arcade_archive(path, version, endpoint):
+    import vpk
+
+    with zipfile.ZipFile(path) as archive:
+        name, = archive.namelist()
+        if not name.lower().endswith(".vpk"):
+            raise ValueError("DL Arcade release must contain one VPK")
+        payload = archive.read(name)
+    package = vpk.VPK(name, fopen=lambda *_: io.BytesIO(payload))
+    for script, constant, pattern, expected in (
+        ("mg_ui", "MG_VERSION", ARCADE_VERSION, version.encode("ascii")),
+        ("mg_net", "BASE_URL", ARCADE_ENDPOINT, endpoint),
+    ):
+        resource = f"panorama/scripts/{script}.vjs_c"
+        if package.get_file_meta(resource)["archive_index"] != 0x7fff:
+            raise ValueError(f"DL Arcade release resource is not embedded: {resource}")
+        with package[resource] as compiled:
+            if re.findall(pattern, compiled.read()) != [expected]:
+                raise ValueError(f"DL Arcade VPK {constant} does not match the release source")
+
+
 def write_manifest(mod, commit, folder):
     records = []
     for item in release_plan(CATALOG[mod]["sources"]):
         file = folder / (item["name"] + ".zip")
         if not file.is_file() or not file.stat().st_size:
             raise ValueError("Missing release archive: " + file.name)
+        if mod == DL_ARCADE:
+            verify_arcade_archive(file, *arcade_release_config())
         records.append({"name": file.name, "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
                         "size": file.stat().st_size})
     record = {"mod": mod, "commit": commit, "hashes": hashes(mod), "files": records}

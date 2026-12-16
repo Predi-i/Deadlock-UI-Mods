@@ -11,7 +11,7 @@ import time
 
 import requests
 from gb_upload import GameBananaUploader, BeautifulSoup, GB_BASE, logger
-from mod_releases import CATALOG, ROOT, hashes, latest, read_releases, gh
+from mod_releases import CATALOG, DL_ARCADE, ROOT, arcade_release_config, hashes, latest, read_releases, gh
 from package_releases import release_plan
 from gamebanana_queue import download_record, store_record
 
@@ -426,6 +426,10 @@ def publish(repository, mod, override="", dry_run=False, automatic_css=False, ex
     version = reservation["version"] if reservation else next_version(metadata.get("_sVersion"), override)
     if reservation and override and override != version:
         raise ValueError("A previous attempt reserved a different version; reconcile it before changing the version")
+    if mod == DL_ARCADE:
+        embedded_version, _ = arcade_release_config()
+        if version != embedded_version:
+            raise ValueError(f"GameBanana version {version} must match DL Arcade MG_VERSION {embedded_version}")
     print(f"{mod}: GameBanana {metadata.get('_sVersion', 'unknown')} -> {version}; {NOTE}")
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)

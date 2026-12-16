@@ -15,9 +15,11 @@ CONTENT_ROOTS = {
     "panorama", "soundevents", "sounds", "materials", "models", "particles",
     "scripts", "resource", "maps", "shaders", "vscripts",
 }
-# Published mods whose sources exist here (including the paired nickname variant).
-PUBLISHED = {source for entry in json.loads((ROOT / "tools/release_catalog.json").read_text(encoding="utf-8")).values()
-             for source in entry["sources"]}
+# Keep single-source archive names stable if the catalog points to a new source folder.
+RELEASE_CATALOG = json.loads((ROOT / "tools/release_catalog.json").read_text(encoding="utf-8"))
+ARCHIVE_NAMES = {source: name if len(entry["sources"]) == 1 else source
+                 for name, entry in RELEASE_CATALOG.items() for source in entry["sources"]}
+PUBLISHED = set(ARCHIVE_NAMES)
 NICKNAMES = {"Show-Nicknames-In-TopBar", "Show-Nicknames-In-TopBar-No-Offsets"}
 BRIDGE_TIMES = (290, 285, 280, 275, 270)
 
@@ -54,7 +56,7 @@ def release_plan(mods):
                 name = f"{mod}-{seconds // 60}m{seconds % 60:02d}s"
                 plan.append({"mod": mod, "name": name, "first_alert": seconds})
         else:
-            plan.append({"mod": mod, "name": mod, "first_alert": None})
+            plan.append({"mod": mod, "name": ARCHIVE_NAMES[mod], "first_alert": None})
     return plan
 
 

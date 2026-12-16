@@ -49,9 +49,6 @@ function verify(name, expected) {
 
 verify("relevant-template.png", "current");
 verify("outdated-template.png", "outdated");
-// 1.3 is the shipped release; 1.4 is staged so the next bump only has to retire this one.
-verify("is-1-3-relevant.png", "current");
-verify("is-1-4-relevant.png", "current");
 // 1.0 shipped the poker leaveSeat infinite loop (rules/poker.js runout) and is retired, so its
 // players get the update popup.
 verify("is-1-0-relevant.png", "outdated");

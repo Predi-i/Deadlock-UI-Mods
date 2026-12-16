@@ -6,14 +6,11 @@
 - A square PNG means that version is still current. Relevant markers are 64x64.
 - To retire a version, replace its marker with `outdated-template.png` (64x8), keeping the
   marker's filename unchanged.
-- For a new release, bump `MG_VERSION`, copy `relevant-template.png` to the matching marker name
-  (`is-1-1-relevant.png`, and so on), then commit and push both marker changes to `main`.
+- For a new release, bump `MG_VERSION` and add a square marker with the matching version to
+  `main`. Retire the outgoing marker after the new archive is available on GameBanana.
 
-The next version's marker is staged one release ahead (`is-1-3-relevant.png` already exists while
-1.2 ships), so a release only has to retire the previous marker. The popup is driven by the
-OUTGOING version's marker: players on 1.1 are told to update because `is-1-1-relevant.png` was
-replaced with the wide template, not because 1.2 exists. Retiring it is therefore the step that
-actually notifies anyone; forgetting it ships a release nobody is prompted to install.
+The installed version's marker controls the popup. For example, replacing
+`is-1-3-relevant.png` with the wide template prompts players on 1.3 to update.
 
 `mg_update_marker_test.js` also asserts that the marker for the current `MG_VERSION` exists and
 classifies as current, so a bump cannot ship without its marker.

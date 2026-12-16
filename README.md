@@ -19,7 +19,7 @@ Native resource synchronization and offline HUD lookup checks are documented in
 | `Anti-Toxic-Chat` | [Anti-Toxicity Chat Filter](https://gamebanana.com/mods/714753) | Rewrites in-game chat messages through a Cloudflare Worker before submitting. |
 | `Good-Game-After-Death` | [Auto "Good Game!" On Death](https://gamebanana.com/mods/713505) | Sends a chat line when the player dies. |
 | `Well-Played-On-Kill` | [Auto "Well Played!" On Kill](https://gamebanana.com/mods/708585) | Sends a chat line when landing a kill. |
-| `DL-Arcade-Cloudflare` | [DL Arcade](https://gamebanana.com/mods/699538) | Online mini-games in Deadlock's pause menu: board games, cards, Pixel Battle, Wordle and GeoGuesser. |
+| `Minigames` | [DL Arcade](https://gamebanana.com/mods/699538) | Online mini-games in Deadlock's pause menu: board games, cards, Pixel Battle, Wordle and GeoGuesser. |
 | `Old-Minimap-Player-Icon` | [Old Minimap Player Icon](https://gamebanana.com/mods/684302) | Restores the previous player icon on the minimap. |
 | `Parry-Cooldown` | [Parry Cooldown Timer](https://gamebanana.com/mods/682538) | Displays the parry cooldown. |
 | `Match-History-Cards-Redesign` | [Match History Cards Redesign](https://gamebanana.com/mods/674856) | A cleaner redesign of the match-history cards. Collaborative project. |
