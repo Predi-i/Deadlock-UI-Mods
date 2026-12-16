@@ -88,6 +88,12 @@ the baseline. No initial bulk publication is inferred from old GitHub releases.
 The scheduled check can retry compilation dispatches; completion-triggered checks
 do not repeatedly dispatch failed builds in a workflow loop.
 
+DL Arcade publishes automatically when `MG_VERSION` in `Minigames` increases
+and its matching GitHub build passes the VPK version and endpoint checks. The
+publisher uses that version on GameBanana and verifies the previous active
+files against its last confirmed publication. When `GAMEBANANA_PUBLISHER` is set
+to `local`, the existing Windows task makes the upload and creates the update.
+
 Each changed catalog mod has its own build job and immutable release tag
 `mods/<mod>/<source-commit>`. The tag identifies source, not a new mod version.
 The plan reserves and verifies source tags before compilation; release creation
@@ -112,7 +118,7 @@ is stored on that mod's release after acknowledged delivery, so unchanged pendin
 publications do not ping every hour. An initial missing GB checkpoint means the
 release has not been published through this pipeline; it does not prove that all
 older files on GameBanana are obsolete.
-CSS releases eligible for automatic GB publication do not send a manual-publication
+Releases eligible for automatic GB publication do not send a manual-publication
 request. After GB acknowledges all variants and Add Update, Discord receives the
 mod/version, update link and release link with the configured role ping. A separate
 receipt deduplicates success notifications; failed delivery retries under the same

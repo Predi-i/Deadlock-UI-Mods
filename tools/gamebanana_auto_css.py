@@ -1,11 +1,11 @@
-"""Publish acknowledged-baseline CSS updates, and notify only after GB success."""
+"""Plan automatic native CSS and versioned DL Arcade publications."""
 import argparse
 import json
 import os
 
 from base_css_updates import attested, css_delta
 from gamebanana_queue import download_record, store_record, notify_published
-from mod_releases import CATALOG, ROOT, latest, read_releases, gh, MARKER, hashes
+from mod_releases import CATALOG, DL_ARCADE, ROOT, arcade_release_config, latest, next_version, read_releases, gh, MARKER, hashes
 from notify_mod_updates import send
 
 
@@ -39,6 +39,19 @@ def eligibility(repository, mod, releases, manifest):
         if (done.get("automatic_css") or done.get("notification_requested")) and (not notice or notice.get("update_id") != done["update_id"]):
             return {"mod": mod, "publish": False}, "Retry success notification"
         return None, "Already published"
+    if mod == DL_ARCADE:
+        base = published_baseline(repository, mod, releases)
+        if not base:
+            return None, "GB source baseline unknown; publish the reviewed version manually once"
+        baseline = base["receipt"]
+        try:
+            version, _ = arcade_release_config()
+            next_version(baseline["version"], version)
+        except ValueError as error:
+            return None, str(error)
+        if not release or release["hashes"] != current:
+            return None, "Waiting for matching compiled release"
+        return {"mod": mod, "publish": True, "baseline": baseline, "version": version}, f"DL Arcade {version} is ready for automatic publication"
     if not attested(mod, current):
         return None, "No automatic native base CSS checkpoint"
     if not release or release["hashes"] != current:
@@ -50,6 +63,14 @@ def eligibility(repository, mod, releases, manifest):
     if not safe:
         return None, "Changes since GB include XML/custom assets or no base CSS changes: " + ", ".join(paths)
     return {"mod": mod, "publish": True, "baseline": base["receipt"]}, "Only tracked native base CSS differs from the last GB publication"
+
+
+def publish_planned(repository, task, **options):
+    from gamebanana_api import publish
+
+    version = task.get("version", "")
+    publish(repository, task["mod"], override=version, automatic_css=not version,
+            expected_base=task["baseline"], **options)
 
 
 def plan(repository, *, dispatch_builds=True):
@@ -81,7 +102,7 @@ def failure_notice(repository, mod):
     if previous and previous.get("hashes") == release["hashes"]:
         return
     run = os.environ.get("GITHUB_RUN_ID", "")
-    if send(f"Automatic base CSS publication needs attention: {mod}.\n"
+    if send(f"Automatic publication needs attention: {mod}.\n"
             "GameBanana publication was not acknowledged. Inspect the run before retrying:\n"
             f"https://github.com/{repository}/actions/runs/{run}"):
         store_record(repository, release["tag"], "gamebanana-auto-failure-notified.json", {"hashes": release["hashes"]})
@@ -109,7 +130,6 @@ def main():
     elif args.operation == "failure":
         failure_notice(args.repository, args.mod)
     else:
-        from gamebanana_api import publish
         manifest = json.loads((ROOT / "tools/upstream.json").read_text(encoding="utf-8"))
         task, reason = eligibility(args.repository, args.mod, read_releases(args.repository), manifest)
         if not task:
@@ -119,7 +139,7 @@ def main():
             if os.environ.get("GAMEBANANA_PUBLISHER") == "local":
                 print("Automatic publication is assigned to the local browser publisher")
                 return
-            publish(args.repository, args.mod, automatic_css=True, expected_base=task["baseline"])
+            publish_planned(args.repository, task)
         if not notify_published(args.repository, args.mod):
             raise RuntimeError("Publication succeeded but Discord delivery was not acknowledged; notification remains retryable")
 

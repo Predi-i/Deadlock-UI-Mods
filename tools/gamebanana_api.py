@@ -11,32 +11,12 @@ import time
 
 import requests
 from gb_upload import GameBananaUploader, BeautifulSoup, GB_BASE, logger
-from mod_releases import CATALOG, DL_ARCADE, ROOT, arcade_release_config, hashes, latest, read_releases, gh
+from mod_releases import CATALOG, DL_ARCADE, ROOT, arcade_release_config, hashes, latest, next_version, read_releases, gh
 from package_releases import release_plan
 from gamebanana_queue import download_record, store_record
 
 NOTE = "Updated to the game's latest update."
 UPDATE_API = "https://gamebanana.com/apiv13"
-
-
-def next_version(current, override=""):
-    value = override.strip()
-    if value:
-        if not re.fullmatch(r"\d+(?:\.\d+){1,2}", value):
-            raise ValueError("Use a numeric GameBanana version such as 1.1 or 1.1.0")
-        if re.fullmatch(r"\d{1,3}(?:\.\d+){1,2}", current or ""):
-            previous = tuple(map(int, current.split(".")))
-            proposed = tuple(map(int, value.split(".")))
-            length = max(len(previous), len(proposed))
-            if proposed + (0,) * (length - len(proposed)) <= previous + (0,) * (length - len(previous)):
-                raise ValueError("The new GameBanana version must be greater than its current numeric version")
-        return value
-    if not re.fullmatch(r"\d{1,3}(?:\.\d+){1,2}", current or ""):
-        # Older publications used calendar dates. Start the requested numeric series.
-        return "1.1"
-    parts = current.split(".")
-    parts[-1] = str(int(parts[-1]) + 1)
-    return ".".join(parts)
 
 
 def verify_archives(mod, release, folder):
@@ -405,18 +385,19 @@ def publish(repository, mod, override="", dry_run=False, automatic_css=False, ex
         publisher = Publisher(os.environ.get("GB_USERNAME", ""), os.environ.get("GB_PASSWORD", ""), mod_id)
     else:
         publisher = publisher_factory(mod_id)
+    automatic = automatic_css or expected_base is not None
     if done and done.get("hashes") == release["hashes"] and done.get("update_id"):
-        if not automatic_css:
+        if not automatic:
             publisher.repair_publication(done, dry_run)
         return
     metadata = publisher.metadata()
     reservation = download_record(repository, release, "gamebanana-progress.json")
-    if automatic_css:
+    if automatic:
         if not expected_base or not expected_base.get("version") or not expected_base.get("file_ids"):
-            raise ValueError("Automatic CSS publication requires a confirmed GB baseline")
+            raise ValueError("Automatic publication requires a confirmed GB baseline")
         if reservation:
             if reservation.get("previous_version") != expected_base["version"]:
-                raise ValueError("CSS reservation does not match the last GB publication")
+                raise ValueError("Publication reservation does not match the last GB publication")
         elif metadata.get("_sVersion") != expected_base["version"] or {file["_idRow"] for file in publisher.files() if not file.get("_bIsArchived")} != set(expected_base["file_ids"]):
             raise ValueError("GameBanana changed outside the confirmed baseline; review before automatic publication")
     if reservation and reservation.get("hashes") != release["hashes"]:

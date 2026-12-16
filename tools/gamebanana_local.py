@@ -8,7 +8,7 @@ from pathlib import Path
 import requests
 
 from gamebanana_api import GB_BASE, Publisher, publish, signed_in
-from gamebanana_auto_css import plan
+from gamebanana_auto_css import plan, publish_planned
 from mod_releases import ROOT, gh
 
 
@@ -98,7 +98,7 @@ def main():
     update.add_argument("--note-category", default="Optimization",
                         choices=("Optimization", "Improvement", "Bugfix", "Addition"))
     update.add_argument("--apply", action="store_true")
-    commands.add_parser("auto", help="Publish eligible native base CSS changes").add_argument("--apply", action="store_true")
+    commands.add_parser("auto", help="Publish eligible native CSS and DL Arcade releases").add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.command != "login" and not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository or "", re.ASCII):
         parser.error("Specify --repository as owner/repo")
@@ -114,7 +114,7 @@ def main():
         if args.command == "auto":
             tasks = [task for task in plan(args.repository, dispatch_builds=False) if task["publish"]]
             if not tasks:
-                print("No native base CSS releases are eligible for local publication.")
+                print("No releases are eligible for automatic local publication.")
                 return
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch_persistent_context(
@@ -131,8 +131,7 @@ def main():
                     failed = []
                     for task in tasks:
                         try:
-                            publish(args.repository, task["mod"], dry_run=not args.apply, automatic_css=True,
-                                    expected_base=task["baseline"], publisher_factory=factory)
+                            publish_planned(args.repository, task, dry_run=not args.apply, publisher_factory=factory)
                         except (RuntimeError, ValueError) as error:
                             print(f"{task['mod']}: {error}", flush=True)
                             failed.append(task["mod"])

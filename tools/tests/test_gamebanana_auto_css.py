@@ -11,6 +11,32 @@ import gamebanana_queue as queue
 
 
 class AutoCssPublicationTests(unittest.TestCase):
+    def test_arcade_uses_the_embedded_version_without_a_css_checkpoint(self):
+        mod = auto.DL_ARCADE
+        current = {"Minigames": "live-source"}
+        release = {"hashes": current}
+        baseline = {"version": "1.4", "file_ids": [1909844], "update_id": 481666}
+        with patch.object(auto, "hashes", return_value=current), \
+                patch.object(auto, "latest", return_value={mod: release}) as latest, \
+                patch.object(auto, "download_record", return_value=None), \
+                patch.object(auto, "published_baseline", return_value={"receipt": baseline}), \
+                patch.object(auto, "arcade_release_config", return_value=("1.5", b"https://arcade.test")) as config, \
+                patch.object(auto, "attested") as attested:
+            task, _ = auto.eligibility("test/repo", mod, [], {"files": []})
+            attested.assert_not_called()
+            self.assertEqual(task, {"mod": mod, "publish": True, "baseline": baseline, "version": "1.5"})
+            with patch("gamebanana_api.publish") as publish:
+                auto.publish_planned("test/repo", task)
+                publish.assert_called_once_with("test/repo", mod, override="1.5",
+                                                automatic_css=False, expected_base=baseline)
+            latest.return_value = {}
+            self.assertEqual(auto.eligibility("test/repo", mod, [], {"files": []}),
+                             (None, "Waiting for matching compiled release"))
+            config.return_value = ("1.4", b"https://arcade.test")
+            task, reason = auto.eligibility("test/repo", mod, [], {"files": []})
+            self.assertIsNone(task)
+            self.assertIn("greater", reason)
+
     def test_local_ownership_keeps_discord_retries_on_hosted_actions(self):
         publication = {"mod": "Old-Progress-Bars", "publish": True}
         notification = {"mod": "Active-Stats", "publish": False}

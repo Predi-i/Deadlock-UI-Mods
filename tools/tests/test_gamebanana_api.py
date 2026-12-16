@@ -25,8 +25,12 @@ class GameBananaApiTests(unittest.TestCase):
 
         request.assert_called_once_with('Member/UiConfig', update=True)
 
-    def test_external_gb_version_change_blocks_automatic_css_before_authentication_or_mutation(self):
-        mod = 'Show-Nicknames-In-TopBar'
+    def test_external_gb_version_change_blocks_automatic_publication_before_mutation(self):
+        for mod, automatic_css in (('Show-Nicknames-In-TopBar', True), (api.DL_ARCADE, False)):
+            with self.subTest(mod=mod):
+                self.assert_changed_baseline_blocks_publication(mod, automatic_css)
+
+    def assert_changed_baseline_blocks_publication(self, mod, automatic_css):
         release = {'tag': 'fixture', 'hashes': {'fixture': 'hash'}}
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
@@ -36,7 +40,8 @@ class GameBananaApiTests(unittest.TestCase):
                 publisher = factory.return_value
                 publisher.metadata.return_value = {'_sVersion': '1.2'}
                 with self.assertRaisesRegex(ValueError, 'outside the confirmed baseline'):
-                    api.publish('test/repo', mod, automatic_css=True, expected_base={'version': '1.1', 'file_ids': [10, 11]})
+                    api.publish('test/repo', mod, automatic_css=automatic_css,
+                                expected_base={'version': '1.1', 'file_ids': [10, 11]})
             publisher.authenticate.assert_not_called()
             publisher.register_files.assert_not_called()
             publisher.add_update.assert_not_called()

@@ -85,6 +85,26 @@ def selection(releases, commit, chosen=None):
     return selected
 
 
+def next_version(current, override=""):
+    value = override.strip()
+    if value:
+        if not re.fullmatch(r"\d+(?:\.\d+){1,2}", value):
+            raise ValueError("Use a numeric GameBanana version such as 1.1 or 1.1.0")
+        if re.fullmatch(r"\d{1,3}(?:\.\d+){1,2}", current or ""):
+            previous = tuple(map(int, current.split(".")))
+            proposed = tuple(map(int, value.split(".")))
+            length = max(len(previous), len(proposed))
+            if proposed + (0,) * (length - len(proposed)) <= previous + (0,) * (length - len(previous)):
+                raise ValueError("The new GameBanana version must be greater than its current numeric version")
+        return value
+    if not re.fullmatch(r"\d{1,3}(?:\.\d+){1,2}", current or ""):
+        # Older publications used calendar dates. Start the requested numeric series.
+        return "1.1"
+    parts = current.split(".")
+    parts[-1] = str(int(parts[-1]) + 1)
+    return ".".join(parts)
+
+
 def arcade_release_config():
     source, = CATALOG[DL_ARCADE]["sources"]
     scripts = ROOT / source / "panorama/scripts"
