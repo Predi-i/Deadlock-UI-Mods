@@ -204,7 +204,7 @@
     {
       "path": "Show-Nicknames-In-TopBar/panorama/styles/base/citadel_hud_top_bar.css",
       "upstream": "game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css",
-      "base": "37c2518b18fb51058f81f08dbe153e1a8cfa2e63",
+      "base": "67e466e84973bf2c19dd629fb84605a5e1a111ee",
       "mode": "copy"
     },
     {
@@ -216,7 +216,7 @@
     {
       "path": "Show-Nicknames-In-TopBar-No-Offsets/panorama/styles/base/citadel_hud_top_bar.css",
       "upstream": "game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css",
-      "base": "37c2518b18fb51058f81f08dbe153e1a8cfa2e63",
+      "base": "67e466e84973bf2c19dd629fb84605a5e1a111ee",
       "mode": "copy"
     },
     {
@@ -296,13 +296,13 @@
     {
       "path": "Show-Nicknames-In-TopBar/panorama/styles/citadel_hud_top_bar.css",
       "upstream": "game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css",
-      "base": "37c2518b18fb51058f81f08dbe153e1a8cfa2e63",
+      "base": "67e466e84973bf2c19dd629fb84605a5e1a111ee",
       "mode": "extension"
     },
     {
       "path": "Show-Nicknames-In-TopBar-No-Offsets/panorama/styles/citadel_hud_top_bar.css",
       "upstream": "game/citadel/pak01_dir/panorama/styles/citadel_hud_top_bar.css",
-      "base": "37c2518b18fb51058f81f08dbe153e1a8cfa2e63",
+      "base": "67e466e84973bf2c19dd629fb84605a5e1a111ee",
       "mode": "extension"
     },
     {
