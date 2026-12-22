@@ -124,7 +124,7 @@
     {
       "path": "Old-Progress-Bars/panorama/layout/hud_modifiers_entry_center.xml",
       "upstream": "game/citadel/pak01_dir/panorama/layout/hud_modifiers_entry_center.xml",
-      "base": "2d87734ca5663301b9cc293131f64d80cee73d38",
+      "base": "67e466e84973bf2c19dd629fb84605a5e1a111ee",
       "mode": "merge"
     },
     {
